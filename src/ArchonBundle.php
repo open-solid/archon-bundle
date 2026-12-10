@@ -7,8 +7,6 @@ namespace OpenSolid\ArchonBundle;
 use OpenSolid\ArchonBundle\DependencyInjection\Compiler\ArchitecturePass;
 use OpenSolid\ArchonBundle\Exception\InvalidArchitectureException;
 use Symfony\Component\Config\Definition\Configurator\DefinitionConfigurator;
-use Symfony\Component\Config\Resource\FileExistenceResource;
-use Symfony\Component\Config\Resource\FileResource;
 use Symfony\Component\DependencyInjection\Compiler\PassConfig;
 use Symfony\Component\DependencyInjection\ContainerBuilder;
 use Symfony\Component\DependencyInjection\Loader\Configurator\ContainerConfigurator;
@@ -45,17 +43,14 @@ final class ArchonBundle extends AbstractBundle
         $isDefault = null === $config['architecture_file'];
         $file = $builder->getParameterBag()->resolveValue($config['architecture_file'] ?? self::DEFAULT_FILE);
 
-        if (!is_file($file)) {
-            if (!$isDefault) {
-                throw new InvalidArchitectureException(\sprintf('The architecture file "%s" does not exist.', $file));
+        // Also tracks the file, so a change to it rebuilds the container.
+        if (!$builder->fileExists($file)) {
+            if ($isDefault) {
+                return;
             }
 
-            $builder->addResource(new FileExistenceResource($file));
-
-            return;
+            throw new InvalidArchitectureException(\sprintf('The architecture file "%s" does not exist.', $file));
         }
-
-        $builder->addResource(new FileResource($file));
 
         $configure = (static fn (string $file): mixed => require $file)($file);
 
