@@ -4,9 +4,11 @@ declare(strict_types=1);
 
 namespace OpenSolid\ArchonBundle\Tests\Command;
 
-use OpenSolid\ArchonBundle\ArchitectureReport;
 use OpenSolid\ArchonBundle\Command\DebugArchitectureCommand;
-use OpenSolid\ArchonBundle\Mode;
+use OpenSolid\ArchonBundle\Config\Mode;
+use OpenSolid\ArchonBundle\Model\DependencyStatus;
+use OpenSolid\ArchonBundle\Model\ViolationType;
+use OpenSolid\ArchonBundle\Report\ArchitectureReport;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\Console\Application;
 use Symfony\Component\Console\Tester\CommandTester;
@@ -31,7 +33,7 @@ final class DebugArchitectureCommandTest extends TestCase
 
         self::assertStringContainsString('report', $display);
         self::assertStringContainsString('not permitted', $display);
-        self::assertMatchesRegularExpression('/Ordering\s+App\\\\Ordering\s+Billing\s+Api\s+Billing/', $display);
+        self::assertMatchesRegularExpression('/Ordering\s+App\\\\Ordering\s+Billing, Shipping \(transitive\)\s+Api\s+Billing/', $display);
         self::assertMatchesRegularExpression('/Billing\s+App\\\\Billing\s+-\s+Api\s+Ordering/', $display);
         self::assertStringContainsString('The baseline accepts 1 dependency.', $display);
         self::assertStringContainsString('Violations (2)', $display);
@@ -96,23 +98,23 @@ final class DebugArchitectureCommandTest extends TestCase
             Mode::Report->value,
             true,
             [
-                'Ordering' => ['namespace' => 'App\Ordering', 'imports' => ['Billing'], 'exports' => ['Api']],
+                'Ordering' => ['namespace' => 'App\Ordering', 'imports' => ['Billing' => false, 'Shipping' => true], 'exports' => ['Api']],
                 'Billing' => ['namespace' => 'App\Billing', 'imports' => [], 'exports' => ['Api']],
             ],
             [
-                ['from' => 'Ordering', 'to' => 'Billing', 'source' => 'App\Ordering\PlaceOrder', 'target' => 'App\Billing\Api\ChargePayment', 'status' => ArchitectureReport::STATUS_ALLOWED],
-                ['from' => 'Ordering', 'to' => 'Billing', 'source' => 'App\Ordering\Legacy', 'target' => 'App\Billing\Internal\Gateway', 'status' => ArchitectureReport::STATUS_VIOLATION],
-                ['from' => 'Billing', 'to' => 'Ordering', 'source' => 'App\Billing\Internal\Refund', 'target' => 'App\Ordering\Api\FindOrder', 'status' => ArchitectureReport::STATUS_IGNORED],
+                ['from' => 'Ordering', 'to' => 'Billing', 'source' => 'App\Ordering\PlaceOrder', 'target' => 'App\Billing\Api\ChargePayment', 'status' => DependencyStatus::Allowed->value],
+                ['from' => 'Ordering', 'to' => 'Billing', 'source' => 'App\Ordering\Legacy', 'target' => 'App\Billing\Internal\Gateway', 'status' => DependencyStatus::Violation->value],
+                ['from' => 'Billing', 'to' => 'Ordering', 'source' => 'App\Billing\Internal\Refund', 'target' => 'App\Ordering\Api\FindOrder', 'status' => DependencyStatus::Ignored->value],
             ],
             [
                 [
-                    'type' => ArchitectureReport::TYPE_DEPENDENCY,
+                    'type' => ViolationType::Dependency->value,
                     'message' => '"App\Ordering\Legacy" cannot depend on "App\Billing\Internal\Gateway": module "Billing" does not export it.',
                     'source' => 'App\Ordering\Legacy',
                     'target' => 'App\Billing\Internal\Gateway',
                 ],
                 [
-                    'type' => ArchitectureReport::TYPE_CYCLE,
+                    'type' => ViolationType::Cycle->value,
                     'message' => 'Circular dependency between modules: Billing -> Ordering -> Billing.',
                     'source' => null,
                     'target' => null,

@@ -2,9 +2,9 @@
 
 declare(strict_types=1);
 
-namespace OpenSolid\ArchonBundle\Tests;
+namespace OpenSolid\ArchonBundle\Tests\Config;
 
-use OpenSolid\ArchonBundle\Architecture;
+use OpenSolid\ArchonBundle\Config\Architecture;
 use OpenSolid\ArchonBundle\Exception\InvalidArchitectureException;
 use PHPUnit\Framework\TestCase;
 
@@ -17,10 +17,13 @@ final class ArchitectureTest extends TestCase
             ->module('Ordering')
                 ->namespace('\App\Module\Ordering\\')
                 ->imports('Billing')
+                ->imports(['Shipping'], transitive: true)
                 ->exports('Api', 'Contract\\')
             ->module('Billing')
                 ->namespace('App\Module\Billing')
                 ->exports('Api')
+            ->module('Shipping')
+                ->namespace('App\Module\Shipping')
             ->preventCircularDependencies()
         ;
 
@@ -29,13 +32,18 @@ final class ArchitectureTest extends TestCase
             'modules' => [
                 'Ordering' => [
                     'namespace' => 'App\Module\Ordering',
-                    'imports' => ['Billing'],
+                    'imports' => ['Billing' => false, 'Shipping' => true],
                     'exports' => ['Api', 'Contract'],
                 ],
                 'Billing' => [
                     'namespace' => 'App\Module\Billing',
                     'imports' => [],
                     'exports' => ['Api'],
+                ],
+                'Shipping' => [
+                    'namespace' => 'App\Module\Shipping',
+                    'imports' => [],
+                    'exports' => [],
                 ],
             ],
             'prevent_circular_dependencies' => true,

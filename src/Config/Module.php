@@ -2,7 +2,16 @@
 
 declare(strict_types=1);
 
-namespace OpenSolid\ArchonBundle;
+/*
+ * This file is part of OpenSolid package.
+ *
+ * (c) Yonel Ceruto <open@yceruto.dev>
+ *
+ * For the full copyright and license information, please view the LICENSE
+ * file that was distributed with this source code.
+ */
+
+namespace OpenSolid\ArchonBundle\Config;
 
 use OpenSolid\ArchonBundle\Exception\InvalidArchitectureException;
 
@@ -12,7 +21,7 @@ use OpenSolid\ArchonBundle\Exception\InvalidArchitectureException;
 final class Module
 {
     private ?string $namespace = null;
-    /** @var array<string, true> */
+    /** @var array<string, bool> module name => transitive */
     private array $imports = [];
     /** @var array<string, true> */
     private array $exports = [];
@@ -44,11 +53,16 @@ final class Module
 
     /**
      * Names the modules that this module can use.
+     *
+     * An import gives access to the named modules only. Set $transitive
+     * to true to also get access to the modules that they can use.
+     *
+     * @param string|list<string> $modules
      */
-    public function imports(string ...$modules): static
+    public function imports(string|array $modules, bool $transitive = false): static
     {
-        foreach ($modules as $module) {
-            $this->imports[$module] = true;
+        foreach ((array) $modules as $module) {
+            $this->imports[$module] = $transitive;
         }
 
         return $this;
@@ -93,9 +107,6 @@ final class Module
     /**
      * Accepts a known violation: the dependency of one class on another class.
      *
-     * @param class-string $source
-     * @param class-string $target
-     *
      * @see Architecture::ignore()
      */
     public function ignore(string $source, string $target): Architecture
@@ -112,13 +123,13 @@ final class Module
     }
 
     /**
-     * @return list<string>
+     * @return array<string, bool> module name => transitive
      *
      * @internal
      */
     public function getImports(): array
     {
-        return array_map(strval(...), array_keys($this->imports));
+        return $this->imports;
     }
 
     /**

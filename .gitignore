@@ -2,3 +2,4 @@
 /composer.lock
 /.phpunit.cache/
 /tests/Fixtures/app/config/reference.php
+/.php-cs-fixer.cache

@@ -2,11 +2,23 @@
 
 declare(strict_types=1);
 
+/*
+ * This file is part of OpenSolid package.
+ *
+ * (c) Yonel Ceruto <open@yceruto.dev>
+ *
+ * For the full copyright and license information, please view the LICENSE
+ * file that was distributed with this source code.
+ */
+
 namespace OpenSolid\ArchonBundle;
 
 use OpenSolid\ArchonBundle\Command\DebugArchitectureCommand;
+use OpenSolid\ArchonBundle\Config\Architecture;
+use OpenSolid\ArchonBundle\Config\Mode;
 use OpenSolid\ArchonBundle\DependencyInjection\Compiler\ArchitecturePass;
 use OpenSolid\ArchonBundle\Exception\InvalidArchitectureException;
+use OpenSolid\ArchonBundle\Report\ArchitectureReport;
 use Symfony\Component\Config\Definition\Configurator\DefinitionConfigurator;
 use Symfony\Component\Console\Application;
 use Symfony\Component\DependencyInjection\Compiler\PassConfig;
@@ -66,6 +78,10 @@ final class ArchonBundle extends AbstractBundle
 
         $isDefault = null === $config['architecture_file'];
         $file = $builder->getParameterBag()->resolveValue($config['architecture_file'] ?? self::DEFAULT_FILE);
+
+        if (!\is_string($file)) {
+            throw new InvalidArchitectureException('The "archon.architecture_file" option must be a string.');
+        }
 
         // Also tracks the file, so a change to it rebuilds the container.
         if (!$builder->fileExists($file)) {

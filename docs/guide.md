@@ -19,7 +19,7 @@ OpenSolid\ArchonBundle\ArchonBundle::class => ['all' => true],
 Create `config/archon.php`. The file returns a closure.
 
 ```php
-use OpenSolid\ArchonBundle\Architecture;
+use OpenSolid\ArchonBundle\Config\Architecture;
 
 return static function (Architecture $architecture): void {
     $architecture
@@ -39,7 +39,7 @@ return static function (Architecture $architecture): void {
 | --- | --- |
 | `module(name)` | Starts a module. |
 | `namespace(namespace)` | Sets the root namespace of the module. It is mandatory. |
-| `imports(...modules)` | Names the modules that this module can use. |
+| `imports(modules, transitive: false)` | Names the modules that this module can use. Give one name or a list of names. Refer to [Transitive imports](#transitive-imports). |
 | `exports(...names)` | Names the namespaces or classes that other modules can use. Each name is relative to the module namespace. |
 | `preventCircularDependencies()` | Rejects dependency cycles between modules. |
 | `ignore(source, target)` | Accepts a known violation. Refer to [Baseline](#baseline). |
@@ -47,10 +47,37 @@ return static function (Architecture $architecture): void {
 ## Rules
 
 - Services in the same module can depend on each other.
-- A module can depend only on the modules that it imports.
+- A module can depend only on the modules that it imports. An import is not transitive by default.
 - A module is internal by default. Other modules can use only its exports.
 - A service is also exported when an alias in an exported namespace points to it. Thus a module can export an interface and keep the implementation internal.
 - Services outside all modules are not checked.
+
+## Transitive imports
+
+An import gives access to the named modules only. It is not transitive by default.
+
+```php
+$architecture
+    ->module('Ordering')->namespace('App\Module\Ordering')->imports('Billing')
+    ->module('Billing')->namespace('App\Module\Billing')->imports('Payments')->exports('Api')
+    ->module('Payments')->namespace('App\Module\Payments')->exports('Api')
+;
+```
+
+Here, Ordering can use Billing, but not Payments.
+
+Set `transitive` to `true` to also get access to the modules that the imported modules can use.
+
+```php
+->imports('Billing', transitive: true)
+->imports(['Shipping', 'Catalog'], transitive: true)
+```
+
+With the first line, Ordering can use Billing and Payments. The exports rule still applies: Ordering can use only the exports of Payments.
+
+The flag of each import controls one level. If Billing imports Payments without the flag, Ordering does not get the imports of Payments.
+
+The `debug:architecture` command shows such an import as `Billing (transitive)`.
 
 ## Violations
 
@@ -143,7 +170,7 @@ In `enforce` mode, a violation stops the container compilation, and the command 
 
 ```php
 use OpenSolid\ArchonBundle\DependencyInjection\Compiler\ArchitecturePass;
-use OpenSolid\ArchonBundle\Mode;
+use OpenSolid\ArchonBundle\Config\Mode;
 use Symfony\Component\DependencyInjection\Compiler\PassConfig;
 
 $container->addCompilerPass(
@@ -151,6 +178,25 @@ $container->addCompilerPass(
     PassConfig::TYPE_BEFORE_REMOVING,
 );
 ```
+
+## Custom rules
+
+A rule implements `DependencyRuleInterface`. It returns the reason why a dependency is not permitted, or `null`.
+
+```php
+use OpenSolid\ArchonBundle\Analysis\ArchitectureAnalyzer;
+use OpenSolid\ArchonBundle\Analysis\Rule\ExportRule;
+use OpenSolid\ArchonBundle\Analysis\Rule\ImportRule;
+
+$analyzer = new ArchitectureAnalyzer([new ImportRule(), new ExportRule(), new MyRule()]);
+
+$container->addCompilerPass(
+    new ArchitecturePass($architecture, Mode::Enforce, analyzer: $analyzer),
+    PassConfig::TYPE_BEFORE_REMOVING,
+);
+```
+
+The first rule that does not permit a dependency gives the reason.
 
 ## Limits
 

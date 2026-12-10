@@ -9,7 +9,7 @@ Refer to the [guide](docs/guide.md) for all features.
 Create `config/archon.php` in the application. The file returns a closure that declares the modules.
 
 ```php
-use OpenSolid\ArchonBundle\Architecture;
+use OpenSolid\ArchonBundle\Config\Architecture;
 
 return static function (Architecture $architecture): void {
     $architecture
@@ -39,7 +39,7 @@ archon:
 ## Rules
 
 - Services in the same module can depend on each other.
-- A module can depend only on the modules that it imports.
+- A module can depend only on the modules that it imports. An import is not transitive by default. Use `->imports('Billing', transitive: true)` to also get access to the modules that Billing can use.
 - A module is internal by default. Other modules can use only the namespaces or classes that the module exports. Each export is relative to the module namespace.
 - A service is also exported when an alias in an exported namespace points to it. Thus a module can export an interface and keep the implementation internal.
 - `preventCircularDependencies()` rejects dependency cycles between modules.

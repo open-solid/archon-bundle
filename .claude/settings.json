@@ -1,0 +1,25 @@
+{
+    "hooks": {
+        "PostToolUse": [
+            {
+                "matcher": "Edit|Write",
+                "hooks": [
+                    {
+                        "type": "command",
+                        "if": "Edit(**/*.php)",
+                        "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/cstan.sh",
+                        "timeout": 120,
+                        "statusMessage": "Running make cstan..."
+                    },
+                    {
+                        "type": "command",
+                        "if": "Write(**/*.php)",
+                        "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/cstan.sh",
+                        "timeout": 120,
+                        "statusMessage": "Running make cstan..."
+                    }
+                ]
+            }
+        ]
+    }
+}

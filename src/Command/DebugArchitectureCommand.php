@@ -2,16 +2,26 @@
 
 declare(strict_types=1);
 
+/*
+ * This file is part of OpenSolid package.
+ *
+ * (c) Yonel Ceruto <open@yceruto.dev>
+ *
+ * For the full copyright and license information, please view the LICENSE
+ * file that was distributed with this source code.
+ */
+
 namespace OpenSolid\ArchonBundle\Command;
 
-use OpenSolid\ArchonBundle\ArchitectureReport;
+use OpenSolid\ArchonBundle\Model\ViolationType;
+use OpenSolid\ArchonBundle\Report\ArchitectureReport;
 use Symfony\Component\Console\Attribute\Argument;
 use Symfony\Component\Console\Attribute\AsCommand;
 use Symfony\Component\Console\Attribute\Option;
 use Symfony\Component\Console\Style\SymfonyStyle;
 
 /**
- * @phpstan-import-type Dependency from ArchitectureReport
+ * @phpstan-import-type DependencyData from ArchitectureReport
  */
 #[AsCommand(name: 'debug:architecture', description: 'Show the modules, their dependencies and the architecture violations')]
 final readonly class DebugArchitectureCommand
@@ -53,7 +63,7 @@ final readonly class DebugArchitectureCommand
             $rows[] = [
                 $name,
                 $config['namespace'],
-                $this->list($config['imports']),
+                $this->imports($config['imports']),
                 $this->list($config['exports']),
                 $this->list($this->report->getModuleDependencies($name)),
             ];
@@ -78,7 +88,7 @@ final readonly class DebugArchitectureCommand
         $io->title(\sprintf('Module "%s"', $module));
         $io->definitionList(
             ['Namespace' => $config['namespace']],
-            ['Imports' => $this->list($config['imports'])],
+            ['Imports' => $this->imports($config['imports'])],
             ['Exports' => $this->list($config['exports'])],
         );
 
@@ -92,8 +102,8 @@ final readonly class DebugArchitectureCommand
     }
 
     /**
-     * @param list<Dependency> $dependencies
-     * @param 'from'|'to'      $moduleKey
+     * @param list<DependencyData> $dependencies
+     * @param 'from'|'to'          $moduleKey
      */
     private function showDependencies(SymfonyStyle $io, array $dependencies, string $moduleKey): void
     {
@@ -135,7 +145,7 @@ final readonly class DebugArchitectureCommand
             $entries[] = [$dependency['source'], $dependency['target']];
         }
         foreach ($this->report->violations as $violation) {
-            if (ArchitectureReport::TYPE_DEPENDENCY === $violation['type']) {
+            if (ViolationType::Dependency->value === $violation['type']) {
                 $entries[] = [$violation['source'], $violation['target']];
             }
         }
@@ -151,6 +161,19 @@ final readonly class DebugArchitectureCommand
         }
 
         return 0;
+    }
+
+    /**
+     * @param array<string, bool> $imports
+     */
+    private function imports(array $imports): string
+    {
+        $items = [];
+        foreach ($imports as $module => $transitive) {
+            $items[] = $transitive ? $module.' (transitive)' : (string) $module;
+        }
+
+        return $this->list($items);
     }
 
     /**

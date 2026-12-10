@@ -4,19 +4,25 @@ declare(strict_types=1);
 
 namespace OpenSolid\ArchonBundle\Tests\DependencyInjection\Compiler;
 
-use OpenSolid\ArchonBundle\Architecture;
-use OpenSolid\ArchonBundle\ArchitectureReport;
+use OpenSolid\ArchonBundle\Config\Architecture;
+use OpenSolid\ArchonBundle\Config\Mode;
 use OpenSolid\ArchonBundle\DependencyInjection\Compiler\ArchitecturePass;
 use OpenSolid\ArchonBundle\Exception\ArchitectureViolationException;
-use OpenSolid\ArchonBundle\Mode;
+use OpenSolid\ArchonBundle\Model\DependencyStatus;
+use OpenSolid\ArchonBundle\Model\ViolationType;
+use OpenSolid\ArchonBundle\Report\ArchitectureReport;
 use OpenSolid\ArchonBundle\Tests\Fixtures\Module\Billing\Api\ChargePayment;
 use OpenSolid\ArchonBundle\Tests\Fixtures\Module\Billing\Api\PaymentGatewayInterface;
 use OpenSolid\ArchonBundle\Tests\Fixtures\Module\Billing\Internal\PaymentGateway;
 use OpenSolid\ArchonBundle\Tests\Fixtures\Module\Billing\Internal\RefundOrder;
+use OpenSolid\ArchonBundle\Tests\Fixtures\Module\Ledger\Api\Journal;
 use OpenSolid\ArchonBundle\Tests\Fixtures\Module\Ordering\Api\FindOrder;
 use OpenSolid\ArchonBundle\Tests\Fixtures\Module\Ordering\Application\PlaceOrder;
 use OpenSolid\ArchonBundle\Tests\Fixtures\Module\Ordering\Application\PlaceOrderWithContract;
 use OpenSolid\ArchonBundle\Tests\Fixtures\Module\Ordering\Application\PlaceOrderWithInternal;
+use OpenSolid\ArchonBundle\Tests\Fixtures\Module\Ordering\Application\PlaceOrderWithLedger;
+use OpenSolid\ArchonBundle\Tests\Fixtures\Module\Ordering\Application\PlaceOrderWithPayments;
+use OpenSolid\ArchonBundle\Tests\Fixtures\Module\Payments\Api\CardCharger;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\DependencyInjection\Compiler\PassConfig;
 use Symfony\Component\DependencyInjection\ContainerBuilder;
@@ -71,7 +77,10 @@ final class ArchitecturePassTest extends TestCase
 
         $this->doCompile($container, $this->architecture(), [PaymentGateway::class, PlaceOrderWithContract::class]);
 
-        self::assertInstanceOf(PaymentGateway::class, $container->get(PlaceOrderWithContract::class)->gateway);
+        $service = $container->get(PlaceOrderWithContract::class);
+
+        self::assertInstanceOf(PlaceOrderWithContract::class, $service);
+        self::assertInstanceOf(PaymentGateway::class, $service->gateway);
     }
 
     public function testAllViolationsAreReported(): void
@@ -107,6 +116,60 @@ final class ArchitecturePassTest extends TestCase
         $container = $this->compile($this->mutualArchitecture(), PaymentGateway::class, ChargePayment::class, FindOrder::class, PlaceOrder::class, RefundOrder::class);
 
         self::assertInstanceOf(RefundOrder::class, $container->get(RefundOrder::class));
+    }
+
+    public function testTransitiveImportGivesAccessToTheModulesOfTheImport(): void
+    {
+        $container = $this->compile($this->chainArchitecture(true, true, true), CardCharger::class, Journal::class, PlaceOrderWithPayments::class, PlaceOrderWithLedger::class);
+
+        self::assertInstanceOf(PlaceOrderWithLedger::class, $container->get(PlaceOrderWithLedger::class));
+    }
+
+    public function testImportIsNotTransitiveByDefault(): void
+    {
+        $violations = $this->violations($this->chainArchitecture(), CardCharger::class, Journal::class, PlaceOrderWithPayments::class, PlaceOrderWithLedger::class);
+
+        self::assertSame([
+            \sprintf('"%s" cannot depend on "%s": module "Ordering" does not import module "Payments".', PlaceOrderWithPayments::class, CardCharger::class),
+            \sprintf('"%s" cannot depend on "%s": module "Ordering" does not import module "Ledger".', PlaceOrderWithLedger::class, Journal::class),
+        ], $violations);
+    }
+
+    public function testTransitiveImportStopsAtAnImportThatIsNotTransitive(): void
+    {
+        $violations = $this->violations($this->chainArchitecture(true, false, true), CardCharger::class, Journal::class, PlaceOrderWithPayments::class, PlaceOrderWithLedger::class);
+
+        self::assertSame([
+            \sprintf('"%s" cannot depend on "%s": module "Ordering" does not import module "Ledger".', PlaceOrderWithLedger::class, Journal::class),
+        ], $violations);
+    }
+
+    public function testTransitiveImportDoesNotGiveAccessToInternalServices(): void
+    {
+        $architecture = new Architecture();
+        $architecture
+            ->module('Ordering')->namespace(self::NS.'\Ordering')->imports('Billing', transitive: true)
+            ->module('Billing')->namespace(self::NS.'\Billing')->imports('Payments')
+            ->module('Payments')->namespace(self::NS.'\Payments');
+
+        $violations = $this->violations($architecture, CardCharger::class, PlaceOrderWithPayments::class);
+
+        self::assertSame([
+            \sprintf('"%s" cannot depend on "%s": module "Payments" does not export it.', PlaceOrderWithPayments::class, CardCharger::class),
+        ], $violations);
+    }
+
+    public function testTransitiveImportsWithACycleAreResolved(): void
+    {
+        $architecture = new Architecture();
+        $architecture
+            ->module('Ordering')->namespace(self::NS.'\Ordering')->imports('Billing', transitive: true)
+            ->module('Billing')->namespace(self::NS.'\Billing')->imports(['Ordering', 'Payments'], transitive: true)
+            ->module('Payments')->namespace(self::NS.'\Payments')->exports('Api');
+
+        $container = $this->compile($architecture, CardCharger::class, PlaceOrderWithPayments::class);
+
+        self::assertInstanceOf(PlaceOrderWithPayments::class, $container->get(PlaceOrderWithPayments::class));
     }
 
     public function testIgnoredDependencyIsNotAViolation(): void
@@ -159,18 +222,18 @@ final class ArchitecturePassTest extends TestCase
         self::assertSame(['Ordering'], $report->getModuleDependencies('Billing'));
         self::assertSame([
             [
-                'type' => ArchitectureReport::TYPE_DEPENDENCY,
+                'type' => ViolationType::Dependency->value,
                 'message' => \sprintf('"%s" cannot depend on "%s": module "Billing" does not export it.', PlaceOrderWithInternal::class, PaymentGateway::class),
                 'source' => PlaceOrderWithInternal::class,
                 'target' => PaymentGateway::class,
             ],
         ], $report->violations);
         self::assertSame([
-            ['from' => 'Billing', 'to' => 'Ordering', 'source' => RefundOrder::class, 'target' => FindOrder::class, 'status' => ArchitectureReport::STATUS_IGNORED],
+            ['from' => 'Billing', 'to' => 'Ordering', 'source' => RefundOrder::class, 'target' => FindOrder::class, 'status' => DependencyStatus::Ignored->value],
         ], $report->getIgnoredDependencies());
         self::assertCount(2, $report->getDependenciesFrom('Ordering'));
         self::assertCount(2, $report->getDependenciesTo('Billing'));
-        self::assertStringContainsString('Architecture violation: ', implode("\n", $container->getCompiler()->getLog()));
+        self::assertStringContainsString('Architecture violation: ', implode("\n", array_filter($container->getCompiler()->getLog(), \is_string(...))));
     }
 
     public function testEnforceModeIsTheDefault(): void
@@ -223,6 +286,32 @@ final class ArchitecturePassTest extends TestCase
                 ->exports('Api')
             ->preventCircularDependencies()
         ;
+    }
+
+    /**
+     * Ordering imports Billing, Billing imports Payments, Payments imports Ledger.
+     * Each argument is the "transitive" flag of one import.
+     */
+    private function chainArchitecture(?bool $ordering = null, ?bool $billing = null, ?bool $payments = null): Architecture
+    {
+        $architecture = new Architecture();
+        $architecture
+            ->module('Ordering')->namespace(self::NS.'\Ordering')->imports('Billing', ...$this->flag($ordering))
+            ->module('Billing')->namespace(self::NS.'\Billing')->imports('Payments', ...$this->flag($billing))->exports('Api')
+            ->module('Payments')->namespace(self::NS.'\Payments')->imports('Ledger', ...$this->flag($payments))->exports('Api')
+            ->module('Ledger')->namespace(self::NS.'\Ledger')->exports('Api');
+
+        return $architecture;
+    }
+
+    /**
+     * Passes the "transitive" argument only when a test sets it, to keep the default of imports().
+     *
+     * @return array{}|array{transitive: bool}
+     */
+    private function flag(?bool $transitive): array
+    {
+        return null === $transitive ? [] : ['transitive' => $transitive];
     }
 
     private function mutualArchitecture(): Architecture

@@ -2,15 +2,27 @@
 
 declare(strict_types=1);
 
-namespace OpenSolid\ArchonBundle;
+/*
+ * This file is part of OpenSolid package.
+ *
+ * (c) Yonel Ceruto <open@yceruto.dev>
+ *
+ * For the full copyright and license information, please view the LICENSE
+ * file that was distributed with this source code.
+ */
+
+namespace OpenSolid\ArchonBundle\Config;
 
 use OpenSolid\ArchonBundle\Exception\InvalidArchitectureException;
+use OpenSolid\ArchonBundle\Model\ArchitectureDefinition;
 
 /**
  * Declares the modules of an application and the rules between them.
  *
  * A module is internal by default. Other modules can use only the
  * namespaces that the module exports.
+ *
+ * @phpstan-import-type ArchitectureConfig from ArchitectureDefinition
  */
 final class Architecture
 {
@@ -49,8 +61,8 @@ final class Architecture
      * Use this as a baseline when you add the bundle to an existing application.
      * An entry that is not a violation is an error, thus the baseline stays current.
      *
-     * @param class-string $source the class of the service that has the dependency
-     * @param class-string $target the class of the service that it depends on
+     * @param string $source the class of the service that has the dependency
+     * @param string $target the class of the service that it depends on
      */
     public function ignore(string $source, string $target): static
     {
@@ -67,11 +79,7 @@ final class Architecture
     }
 
     /**
-     * @return array{
-     *     modules: array<string, array{namespace: string, imports: list<string>, exports: list<string>}>,
-     *     prevent_circular_dependencies: bool,
-     *     ignored: list<array{string, string}>,
-     * }
+     * @return ArchitectureConfig
      *
      * @internal
      */
@@ -93,7 +101,8 @@ final class Architecture
 
             $namespaces[$namespace] = $name;
 
-            foreach ($module->getImports() as $import) {
+            foreach (array_keys($module->getImports()) as $import) {
+                $import = (string) $import;
                 if ($import === $name) {
                     throw new InvalidArchitectureException(\sprintf('Module "%s" cannot import itself.', $name));
                 }

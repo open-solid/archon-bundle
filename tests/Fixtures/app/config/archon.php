@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-use OpenSolid\ArchonBundle\Architecture;
+use OpenSolid\ArchonBundle\Config\Architecture;
 
 return static function (Architecture $architecture): void {
     $architecture

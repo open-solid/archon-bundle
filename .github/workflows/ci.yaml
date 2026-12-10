@@ -9,6 +9,23 @@ permissions:
   contents: read
 
 jobs:
+  checks:
+    name: Checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          coverage: none
+
+      - run: composer update --no-interaction --no-progress
+
+      - run: vendor/bin/php-cs-fixer fix --dry-run --diff
+
+      - run: vendor/bin/phpstan analyse --no-progress
+
   tests:
     name: Symfony ${{ matrix.symfony }}
     runs-on: ubuntu-latest

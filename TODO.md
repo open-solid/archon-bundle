@@ -5,7 +5,6 @@ Features to add later. Most of them come from a comparison with Deptrac.
 ## High value, small work
 
 - **Internal attribute.** An `#[Internal]` attribute on a class overrides the exports of its module. An `#[Export]` attribute does the opposite. Both let a class declare its own visibility, without an `Api` namespace.
-- **Transitive imports.** `->imports('Billing', transitive: true)` imports Billing and all the modules that Billing imports.
 
 ## High value, medium work
 
