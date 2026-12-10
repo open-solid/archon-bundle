@@ -23,6 +23,7 @@ use OpenSolid\ArchonBundle\Tests\Fixtures\Module\Ordering\Application\PlaceOrder
 use OpenSolid\ArchonBundle\Tests\Fixtures\Module\Ordering\Application\PlaceOrderWithLedger;
 use OpenSolid\ArchonBundle\Tests\Fixtures\Module\Ordering\Application\PlaceOrderWithPayments;
 use OpenSolid\ArchonBundle\Tests\Fixtures\Module\Payments\Api\CardCharger;
+use OpenSolid\ArchonBundle\Tests\Fixtures\Module\Shared\Clock;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\DependencyInjection\Compiler\PassConfig;
 use Symfony\Component\DependencyInjection\ContainerBuilder;
@@ -259,6 +260,29 @@ final class ArchitecturePassTest extends TestCase
         $container = $this->compile($architecture, PaymentGateway::class, ChargePayment::class, PlaceOrderWithInternal::class);
 
         self::assertInstanceOf(PlaceOrderWithInternal::class, $container->get(PlaceOrderWithInternal::class));
+    }
+
+    public function testUncoveredServiceIsAViolation(): void
+    {
+        $architecture = $this->architecture()->preventUncoveredServices(self::NS);
+
+        $violations = $this->violations($architecture, PaymentGateway::class, ChargePayment::class, PlaceOrder::class, Clock::class);
+
+        self::assertSame([
+            \sprintf('"%s" is in no module. Add its namespace to a module.', Clock::class),
+        ], $violations);
+    }
+
+    public function testUncoveredCheckDoesNotIncludeOtherNamespacesAndSpecialServices(): void
+    {
+        $architecture = $this->architecture()->preventUncoveredServices(self::NS.'\\Billing', 'Symfony');
+        $container = new ContainerBuilder();
+        $container->register('abstract_clock', Clock::class)->setAbstract(true);
+        $container->register('synthetic_clock', Clock::class)->setSynthetic(true);
+
+        $this->doCompile($container, $architecture, [PaymentGateway::class, ChargePayment::class]);
+
+        self::assertInstanceOf(ChargePayment::class, $container->get(ChargePayment::class));
     }
 
     public function testNoArchitectureIsValid(): void

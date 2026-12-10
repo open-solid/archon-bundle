@@ -21,6 +21,9 @@ enum ViolationType: string
     /** A circular dependency between modules. */
     case Cycle = 'cycle';
 
+    /** A service that is in no module. */
+    case Uncovered = 'uncovered';
+
     /** A baseline entry that is not a violation. */
     case StaleIgnore = 'stale_ignore';
 }

@@ -54,6 +54,33 @@ final class ArchitectureAnalyzerTest extends TestCase
         ], $result->getViolationMessages());
     }
 
+    public function testUncoveredServices(): void
+    {
+        $architecture = new ArchitectureDefinition([new ModuleDefinition('Ordering', 'App\Ordering')], coveredNamespaces: ['App']);
+
+        $result = (new ArchitectureAnalyzer())->analyze($architecture, [], [
+            'App\Ordering\PlaceOrder',
+            'App\Shared\Clock',
+            'App\Shared\Clock',
+            'App\Legacy\Mailer',
+            'Psr\Log\NullLogger',
+        ]);
+
+        self::assertSame([ViolationType::Uncovered, ViolationType::Uncovered], array_map(static fn ($v) => $v->type, $result->violations));
+        self::assertSame([
+            '"App\Shared\Clock" is in no module. Add its namespace to a module.',
+            '"App\Legacy\Mailer" is in no module. Add its namespace to a module.',
+        ], $result->getViolationMessages());
+        self::assertSame('App\Shared\Clock', $result->violations[0]->source);
+    }
+
+    public function testUncoveredServicesArePermittedByDefault(): void
+    {
+        $result = (new ArchitectureAnalyzer())->analyze($this->architecture(), [], ['App\Shared\Clock']);
+
+        self::assertSame([], $result->violations);
+    }
+
     public function testCustomRules(): void
     {
         $rule = new class implements DependencyRuleInterface {

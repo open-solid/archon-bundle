@@ -56,6 +56,7 @@ final readonly class DebugArchitectureCommand
         $io->definitionList(
             ['Mode' => $this->report->mode->value],
             ['Circular dependencies' => $this->report->preventCircularDependencies ? 'not permitted' : 'permitted'],
+            ['Services in no module' => $this->report->coveredNamespaces ? 'not permitted in '.implode(', ', $this->report->coveredNamespaces) : 'permitted'],
         );
 
         $rows = [];

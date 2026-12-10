@@ -19,6 +19,7 @@ final class ArchitectureDefinitionTest extends TestCase
             ],
             'prevent_circular_dependencies' => true,
             'ignored' => [['App\A', 'App\B']],
+            'covered_namespaces' => ['App'],
         ]);
 
         self::assertSame(['Ordering', 'Billing'], array_keys($architecture->modules));
@@ -27,6 +28,7 @@ final class ArchitectureDefinitionTest extends TestCase
         self::assertSame(['Api'], $architecture->modules['Ordering']->exports);
         self::assertTrue($architecture->preventCircularDependencies);
         self::assertSame([['App\A', 'App\B']], $architecture->ignored);
+        self::assertSame(['App'], $architecture->coveredNamespaces);
     }
 
     public function testModuleOf(): void
@@ -61,6 +63,17 @@ final class ArchitectureDefinitionTest extends TestCase
         self::assertTrue($architecture->canUse('C', 'B'), 'A cycle of transitive imports resolves.');
         self::assertFalse($architecture->canUse('A', 'Unknown'));
         self::assertFalse($architecture->canUse('Unknown', 'A'));
+    }
+
+    public function testMustCover(): void
+    {
+        $architecture = new ArchitectureDefinition(coveredNamespaces: ['App\Module', 'Shop']);
+
+        self::assertTrue($architecture->mustCover('App\Module\Billing\Gateway'));
+        self::assertTrue($architecture->mustCover('Shop\Cart'));
+        self::assertFalse($architecture->mustCover('App\Kernel'));
+        self::assertFalse($architecture->mustCover('App\ModuleExtra\Gateway'));
+        self::assertFalse((new ArchitectureDefinition())->mustCover('App\Module\Billing\Gateway'));
     }
 
     public function testModuleExports(): void

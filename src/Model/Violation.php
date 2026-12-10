@@ -41,6 +41,11 @@ final readonly class Violation
         return new self(ViolationType::Cycle, \sprintf('Circular dependency between modules: %s.', implode(' -> ', $cycle)));
     }
 
+    public static function uncovered(string $class): self
+    {
+        return new self(ViolationType::Uncovered, \sprintf('"%s" is in no module. Add its namespace to a module.', $class), $class);
+    }
+
     public static function staleIgnore(string $source, string $target): self
     {
         return new self(

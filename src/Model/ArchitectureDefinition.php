@@ -17,7 +17,7 @@ namespace OpenSolid\ArchonBundle\Model;
  * The declared architecture: the modules and the rules between them.
  *
  * @phpstan-type ModuleConfig array{namespace: string, imports: array<string, bool>, exports: list<string>}
- * @phpstan-type ArchitectureConfig array{modules: array<string, ModuleConfig>, prevent_circular_dependencies: bool, ignored: list<array{string, string}>}
+ * @phpstan-type ArchitectureConfig array{modules: array<string, ModuleConfig>, prevent_circular_dependencies: bool, ignored: list<array{string, string}>, covered_namespaces: list<string>}
  */
 final readonly class ArchitectureDefinition
 {
@@ -32,12 +32,14 @@ final readonly class ArchitectureDefinition
 
     /**
      * @param iterable<ModuleDefinition>  $modules
-     * @param list<array{string, string}> $ignored the accepted violations, each as a source class and a target class
+     * @param list<array{string, string}> $ignored           the accepted violations, each as a source class and a target class
+     * @param list<string>                $coveredNamespaces the namespaces in which each service must be in a module
      */
     public function __construct(
         iterable $modules = [],
         public bool $preventCircularDependencies = false,
         public array $ignored = [],
+        public array $coveredNamespaces = [],
     ) {
         $byName = [];
         foreach ($modules as $module) {
@@ -66,7 +68,7 @@ final readonly class ArchitectureDefinition
             $modules[] = new ModuleDefinition((string) $name, $module['namespace'], $module['imports'], $module['exports']);
         }
 
-        return new self($modules, $config['prevent_circular_dependencies'], $config['ignored']);
+        return new self($modules, $config['prevent_circular_dependencies'], $config['ignored'], $config['covered_namespaces']);
     }
 
     /**
@@ -81,6 +83,20 @@ final readonly class ArchitectureDefinition
         }
 
         return null;
+    }
+
+    /**
+     * Tells if a class must be in a module.
+     */
+    public function mustCover(string $class): bool
+    {
+        foreach ($this->coveredNamespaces as $namespace) {
+            if ($class === $namespace || str_starts_with($class, $namespace.'\\')) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**

@@ -16,7 +16,9 @@ namespace OpenSolid\ArchonBundle\DependencyInjection\Compiler;
 use OpenSolid\ArchonBundle\Analysis\ArchitectureAnalyzer;
 use OpenSolid\ArchonBundle\Config\Architecture;
 use OpenSolid\ArchonBundle\Config\Mode;
+use OpenSolid\ArchonBundle\DependencyInjection\DefinitionServiceClassCollector;
 use OpenSolid\ArchonBundle\DependencyInjection\DependencyCollectorInterface;
+use OpenSolid\ArchonBundle\DependencyInjection\ServiceClassCollectorInterface;
 use OpenSolid\ArchonBundle\DependencyInjection\ServiceGraphDependencyCollector;
 use OpenSolid\ArchonBundle\Exception\ArchitectureViolationException;
 use OpenSolid\ArchonBundle\Exception\InvalidArchitectureException;
@@ -40,6 +42,7 @@ final readonly class ArchitecturePass implements CompilerPassInterface
     public const REPORT_SERVICE = 'archon.report';
 
     private DependencyCollectorInterface $collector;
+    private ServiceClassCollectorInterface $classCollector;
     private ArchitectureAnalyzer $analyzer;
 
     /**
@@ -51,8 +54,10 @@ final readonly class ArchitecturePass implements CompilerPassInterface
         private ?Mode $mode = null,
         ?DependencyCollectorInterface $collector = null,
         ?ArchitectureAnalyzer $analyzer = null,
+        ?ServiceClassCollectorInterface $classCollector = null,
     ) {
         $this->collector = $collector ?? new ServiceGraphDependencyCollector();
+        $this->classCollector = $classCollector ?? new DefinitionServiceClassCollector();
         $this->analyzer = $analyzer ?? new ArchitectureAnalyzer();
     }
 
@@ -64,7 +69,11 @@ final readonly class ArchitecturePass implements CompilerPassInterface
 
         $mode = $this->resolveMode($container);
         $architecture = ArchitectureDefinition::fromArray($config);
-        $result = $this->analyzer->analyze($architecture, $architecture->modules ? $this->collector->collect($container) : []);
+        $result = $this->analyzer->analyze(
+            $architecture,
+            $architecture->modules ? $this->collector->collect($container) : [],
+            $architecture->coveredNamespaces ? $this->classCollector->collect($container) : [],
+        );
 
         if ($container->hasDefinition(self::REPORT_SERVICE)) {
             $container->getDefinition(self::REPORT_SERVICE)->setArguments(ArchitectureReport::createArguments($mode, $config, $result));

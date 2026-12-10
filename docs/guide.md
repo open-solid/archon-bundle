@@ -42,6 +42,7 @@ return static function (Architecture $architecture): void {
 | `imports(modules, transitive: false)` | Names the modules that this module can use. Give one name or a list of names. Refer to [Transitive imports](#transitive-imports). |
 | `exports(...names)` | Names the namespaces or classes that other modules can use. Each name is relative to the module namespace. |
 | `preventCircularDependencies()` | Rejects dependency cycles between modules. |
+| `preventUncoveredServices(...namespaces)` | Rejects services that are in no module. Refer to [Uncovered services](#uncovered-services). |
 | `ignore(source, target)` | Accepts a known violation. Refer to [Baseline](#baseline). |
 
 ## Rules
@@ -50,7 +51,7 @@ return static function (Architecture $architecture): void {
 - A module can depend only on the modules that it imports. An import is not transitive by default.
 - A module is internal by default. Other modules can use only its exports.
 - A service is also exported when an alias in an exported namespace points to it. Thus a module can export an interface and keep the implementation internal.
-- Services outside all modules are not checked.
+- Services outside all modules are not checked, unless you use `preventUncoveredServices()`.
 
 ## Transitive imports
 
@@ -79,6 +80,24 @@ The flag of each import controls one level. If Billing imports Payments without 
 
 The `debug:architecture` command shows such an import as `Billing (transitive)`.
 
+## Uncovered services
+
+By default, the bundle does not check a service that is in no module. Thus a new directory outside all modules gets no checks.
+
+`preventUncoveredServices()` rejects such services. Give one or more namespaces. Each service with a class in these namespaces must be in a module.
+
+```php
+$architecture
+    ->module('Ordering')->namespace('App\Module\Ordering')
+    ->module('Billing')->namespace('App\Module\Billing')
+    ->preventUncoveredServices('App\Module')
+;
+```
+
+Here, a service with the class `App\Module\Shared\Clock` is a violation. To correct it, declare a module for the `App\Module\Shared` namespace.
+
+The check does not include abstract services and synthetic services, such as the kernel.
+
 ## Violations
 
 The bundle collects all violations and reports them together.
@@ -90,10 +109,11 @@ Architecture violations found (2):
   2. Circular dependency between modules: Billing -> Ordering -> Billing.
 ```
 
-There are three types of violation:
+There are four types of violation:
 
 - A dependency on a module that is not imported, or on a service that is not exported.
 - A circular dependency between modules.
+- A service that is in no module.
 - A baseline entry that is not a violation.
 
 ## Configuration
@@ -207,3 +227,21 @@ The bundle checks the dependencies between services in the container. It does no
 - Classes that are not services.
 
 Use a static analysis tool, such as Deptrac, for those.
+
+## Development
+
+Run `composer install` from the repository root.
+
+| Command | Function |
+| --- | --- |
+| `make cs` | Fixes the coding standards. |
+| `make stan` | Runs the static analysis. |
+| `make test` | Runs the tests. |
+| `make qa` | Runs all checks. |
+
+To try the local package in a Symfony application, run these commands from the application root. Adjust the path to this checkout.
+
+```sh
+composer config repositories.archon path ../archon-bundle
+composer require open-solid/archon-bundle:@dev
+```

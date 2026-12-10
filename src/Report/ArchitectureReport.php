@@ -39,8 +39,9 @@ final readonly class ArchitectureReport
 
     /**
      * @param array<string, ModuleConfig> $modules
-     * @param list<DependencyData>        $dependencies the dependencies between services of different modules
+     * @param list<DependencyData>        $dependencies      the dependencies between services of different modules
      * @param list<ViolationData>         $violations
+     * @param list<string>                $coveredNamespaces the namespaces in which each service must be in a module
      */
     public function __construct(
         string $mode = Mode::Enforce->value,
@@ -48,6 +49,7 @@ final readonly class ArchitectureReport
         public array $modules = [],
         public array $dependencies = [],
         public array $violations = [],
+        public array $coveredNamespaces = [],
     ) {
         $this->mode = Mode::from($mode);
     }
@@ -57,7 +59,7 @@ final readonly class ArchitectureReport
      *
      * @param ArchitectureConfig $config
      *
-     * @return array{string, bool, array<string, ModuleConfig>, list<DependencyData>, list<ViolationData>}
+     * @return array{string, bool, array<string, ModuleConfig>, list<DependencyData>, list<ViolationData>, list<string>}
      */
     public static function createArguments(Mode $mode, array $config, AnalysisResult $result): array
     {
@@ -67,6 +69,7 @@ final readonly class ArchitectureReport
             $config['modules'],
             array_map(static fn (Dependency $dependency): array => $dependency->toArray(), $result->dependencies),
             array_map(static fn (Violation $violation): array => $violation->toArray(), $result->violations),
+            $config['covered_namespaces'],
         ];
     }
 

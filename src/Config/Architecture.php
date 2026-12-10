@@ -29,6 +29,8 @@ final class Architecture
     /** @var array<string, Module> */
     private array $modules = [];
     private bool $preventCircularDependencies = false;
+    /** @var array<string, true> */
+    private array $coveredNamespaces = [];
     /** @var array<string, array{string, string}> */
     private array $ignored = [];
 
@@ -51,6 +53,27 @@ final class Architecture
     public function preventCircularDependencies(bool $prevent = true): static
     {
         $this->preventCircularDependencies = $prevent;
+
+        return $this;
+    }
+
+    /**
+     * Rejects services that are in no module.
+     *
+     * Each service with a class in one of the given namespaces must be in a
+     * module. Without this, a new directory outside all modules gets no checks.
+     */
+    public function preventUncoveredServices(string $namespace, string ...$namespaces): static
+    {
+        foreach ([$namespace, ...array_values($namespaces)] as $name) {
+            $name = trim($name, '\\');
+
+            if ('' === $name) {
+                throw new InvalidArchitectureException('A namespace for the uncovered services check cannot be empty.');
+            }
+
+            $this->coveredNamespaces[$name] = true;
+        }
 
         return $this;
     }
@@ -123,6 +146,7 @@ final class Architecture
             'modules' => $modules,
             'prevent_circular_dependencies' => $this->preventCircularDependencies,
             'ignored' => array_values($this->ignored),
+            'covered_namespaces' => array_map(strval(...), array_keys($this->coveredNamespaces)),
         ];
     }
 }

@@ -43,8 +43,9 @@ final readonly class ArchitectureAnalyzer
 
     /**
      * @param iterable<ServiceDependency> $serviceDependencies
+     * @param iterable<string>            $serviceClasses      the classes to examine for the uncovered services check
      */
-    public function analyze(ArchitectureDefinition $architecture, iterable $serviceDependencies): AnalysisResult
+    public function analyze(ArchitectureDefinition $architecture, iterable $serviceDependencies, iterable $serviceClasses = []): AnalysisResult
     {
         $baseline = new Baseline($architecture->ignored);
         $dependencies = [];
@@ -88,6 +89,10 @@ final readonly class ArchitectureAnalyzer
             }
         }
 
+        foreach ($this->findUncoveredClasses($architecture, $serviceClasses) as $class) {
+            $violations[] = Violation::uncovered($class);
+        }
+
         foreach ($baseline->getUnusedEntries() as [$source, $target]) {
             $violations[] = Violation::staleIgnore($source, $target);
         }
@@ -104,6 +109,23 @@ final readonly class ArchitectureAnalyzer
         }
 
         return null;
+    }
+
+    /**
+     * @param iterable<string> $serviceClasses
+     *
+     * @return list<string>
+     */
+    private function findUncoveredClasses(ArchitectureDefinition $architecture, iterable $serviceClasses): array
+    {
+        $uncovered = [];
+        foreach ($serviceClasses as $class) {
+            if ($architecture->mustCover($class) && null === $architecture->moduleOf($class)) {
+                $uncovered[$class] = true;
+            }
+        }
+
+        return array_map(strval(...), array_keys($uncovered));
     }
 
     /**

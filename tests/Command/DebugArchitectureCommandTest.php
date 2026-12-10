@@ -33,6 +33,7 @@ final class DebugArchitectureCommandTest extends TestCase
 
         self::assertStringContainsString('report', $display);
         self::assertStringContainsString('not permitted', $display);
+        self::assertMatchesRegularExpression('/Services in no module\s+not permitted in App/', $display);
         self::assertMatchesRegularExpression('/Ordering\s+App\\\\Ordering\s+Billing, Shipping \(transitive\)\s+Api\s+Billing/', $display);
         self::assertMatchesRegularExpression('/Billing\s+App\\\\Billing\s+-\s+Api\s+Ordering/', $display);
         self::assertStringContainsString('The baseline accepts 1 dependency.', $display);
@@ -47,6 +48,7 @@ final class DebugArchitectureCommandTest extends TestCase
         self::assertSame(0, $tester->execute([]));
         self::assertStringContainsString('No violations.', $tester->getDisplay());
         self::assertStringContainsString('enforce', $tester->getDisplay());
+        self::assertMatchesRegularExpression('/Services in no module\s+permitted/', $tester->getDisplay());
     }
 
     public function testModule(): void
@@ -120,6 +122,7 @@ final class DebugArchitectureCommandTest extends TestCase
                     'target' => null,
                 ],
             ],
+            ['App'],
         );
     }
 }

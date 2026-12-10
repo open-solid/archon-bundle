@@ -9,7 +9,6 @@ Features to add later. Most of them come from a comparison with Deptrac.
 ## High value, medium work
 
 - **Mermaid diagram.** `debug:architecture --format=mermaid` writes the real module graph. `ArchitectureReport` already has the necessary data.
-- **Uncovered services.** An option reports the application services that are in no module. Without this, a new directory outside all modules gets no checks.
 - **Service locator checks.** The compiler pass follows a dependency through a service locator to its targets. This is the largest blind spot of the current pass.
 
 ## Lower value

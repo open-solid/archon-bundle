@@ -48,6 +48,7 @@ final class ArchitectureTest extends TestCase
             ],
             'prevent_circular_dependencies' => true,
             'ignored' => [],
+            'covered_namespaces' => [],
         ], $architecture->toArray());
     }
 
@@ -72,6 +73,29 @@ final class ArchitectureTest extends TestCase
 
         self::assertSame($architecture, $result);
         self::assertSame([['App\A', 'App\B'], ['App\A', 'App\C']], $architecture->toArray()['ignored']);
+    }
+
+    public function testPreventUncoveredServices(): void
+    {
+        $architecture = new Architecture();
+        $result = $architecture
+            ->module('Billing')->namespace('App\Module\Billing')
+            ->preventUncoveredServices('\App\Module\\', 'Shop')
+            ->preventUncoveredServices('Shop')
+        ;
+
+        self::assertSame($architecture, $result);
+        self::assertSame(['App\Module', 'Shop'], $architecture->toArray()['covered_namespaces']);
+    }
+
+    public function testPreventUncoveredServicesWithEmptyNamespace(): void
+    {
+        $architecture = new Architecture();
+
+        $this->expectException(InvalidArchitectureException::class);
+        $this->expectExceptionMessageIsOrContains('A namespace for the uncovered services check cannot be empty.');
+
+        $architecture->preventUncoveredServices('\\');
     }
 
     public function testDuplicateModule(): void

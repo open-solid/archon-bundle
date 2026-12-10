@@ -22,8 +22,13 @@ use Symfony\Component\DependencyInjection\ContainerBuilder;
  *
  * The graph includes constructor arguments, method calls and properties.
  */
-final class ServiceGraphDependencyCollector implements DependencyCollectorInterface
+final readonly class ServiceGraphDependencyCollector implements DependencyCollectorInterface
 {
+    public function __construct(
+        private ServiceClassResolver $classResolver = new ServiceClassResolver(),
+    ) {
+    }
+
     public function collect(ContainerBuilder $container): iterable
     {
         (new AnalyzeServiceReferencesPass())->process($container);
@@ -41,7 +46,7 @@ final class ServiceGraphDependencyCollector implements DependencyCollectorInterf
                 continue;
             }
 
-            if (null === $source = $this->classOf($container, $sourceId)) {
+            if (null === $source = $this->classResolver->resolve($container, $sourceId)) {
                 continue;
             }
 
@@ -52,7 +57,7 @@ final class ServiceGraphDependencyCollector implements DependencyCollectorInterf
                     continue;
                 }
 
-                if (null === $target = $this->classOf($container, $targetId)) {
+                if (null === $target = $this->classResolver->resolve($container, $targetId)) {
                     continue;
                 }
 
@@ -70,18 +75,5 @@ final class ServiceGraphDependencyCollector implements DependencyCollectorInterf
         }
 
         return $id;
-    }
-
-    private function classOf(ContainerBuilder $container, string $id): ?string
-    {
-        $class = $container->getDefinition($id)->getClass();
-
-        if (null === $class) {
-            return null;
-        }
-
-        $class = $container->getParameterBag()->resolveValue($class);
-
-        return \is_string($class) ? ltrim($class, '\\') : null;
     }
 }

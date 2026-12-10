@@ -105,6 +105,16 @@ final class Module
     }
 
     /**
+     * Rejects services that are in no module.
+     *
+     * @see Architecture::preventUncoveredServices()
+     */
+    public function preventUncoveredServices(string $namespace, string ...$namespaces): Architecture
+    {
+        return $this->architecture->preventUncoveredServices($namespace, ...array_values($namespaces));
+    }
+
+    /**
      * Accepts a known violation: the dependency of one class on another class.
      *
      * @see Architecture::ignore()
