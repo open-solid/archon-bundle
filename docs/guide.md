@@ -2,17 +2,21 @@
 
 ArchonBundle checks the boundaries between the modules of a Symfony application. It does the check during the container compilation.
 
+The bundle is a development tool. Use it in the `dev` and `test` environments only. The production container does not need the check, because the tests and the CI pipeline do it first.
+
 ## Install
 
 ```sh
-composer require open-solid/archon-bundle
+composer require --dev open-solid/archon-bundle
 ```
 
 Register the bundle in `config/bundles.php` if Symfony Flex did not.
 
 ```php
-OpenSolid\ArchonBundle\ArchonBundle::class => ['all' => true],
+OpenSolid\ArchonBundle\ArchonBundle::class => ['dev' => true, 'test' => true],
 ```
+
+Do not register the bundle for the `prod` environment. The package is a `require-dev` dependency, thus its classes are not installed there.
 
 ## Declare the architecture
 
@@ -120,10 +124,20 @@ There are four types of violation:
 
 ```yaml
 # config/packages/archon.yaml
-archon:
-    mode: enforce
-    architecture_file: '%kernel.project_dir%/config/archon.php'
+when@dev:
+    archon:
+        mode: enforce
+        architecture_file: '%kernel.project_dir%/config/archon.php'
+
+when@test:
+    archon:
+        mode: enforce
+        architecture_file: '%kernel.project_dir%/config/archon.php'
 ```
+
+Put the configuration below `when@dev` and `when@test`. The bundle is not registered in the `prod` environment, thus an `archon` key at the top level stops the production container compilation.
+
+The configuration is optional. Without it, the bundle uses the defaults.
 
 | Option | Default | Function |
 | --- | --- | --- |
@@ -139,16 +153,19 @@ If the default file does not exist, the bundle does no checks.
 | `enforce` | The container does not compile. The bundle throws `ArchitectureViolationException`. |
 | `report` | The container compiles. The `debug:architecture` command shows the violations. |
 
-To set a mode for one environment:
+To set a different mode for each environment:
 
 ```yaml
-archon:
-    mode: enforce
-
 when@dev:
     archon:
         mode: report
+
+when@test:
+    archon:
+        mode: enforce
 ```
+
+Here, a violation does not stop the work in the `dev` environment, and the tests fail on a violation.
 
 ## Baseline
 
@@ -218,6 +235,10 @@ $container->addCompilerPass(
 
 The first rule that does not permit a dependency gives the reason.
 
+## Performance
+
+The check adds about 73 ms to the compilation of a container with 16,000 services. Refer to the [performance](performance.md) page for more numbers and for the items that change the cost.
+
 ## Limits
 
 The bundle checks the dependencies between services in the container. It does not find these:
@@ -243,5 +264,5 @@ To try the local package in a Symfony application, run these commands from the a
 
 ```sh
 composer config repositories.archon path ../archon-bundle
-composer require open-solid/archon-bundle:@dev
+composer require --dev open-solid/archon-bundle:@dev
 ```

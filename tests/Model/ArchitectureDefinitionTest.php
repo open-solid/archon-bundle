@@ -65,6 +65,46 @@ final class ArchitectureDefinitionTest extends TestCase
         self::assertFalse($architecture->canUse('Unknown', 'A'));
     }
 
+    public function testCanUseWithManyImportPaths(): void
+    {
+        // Each module imports the three modules of the next layer. The number of
+        // import paths from the first layer to the last layer is 3 to the power of 59.
+        $modules = [];
+        for ($layer = 0; $layer < 60; ++$layer) {
+            for ($i = 0; $i < 3; ++$i) {
+                $imports = 59 === $layer ? [] : ['L'.($layer + 1).'M0' => true, 'L'.($layer + 1).'M1' => true, 'L'.($layer + 1).'M2' => true];
+                $modules[] = new ModuleDefinition('L'.$layer.'M'.$i, 'App\\L'.$layer.'M'.$i, $imports);
+            }
+        }
+
+        $architecture = new ArchitectureDefinition($modules);
+
+        self::assertTrue($architecture->canUse('L0M0', 'L59M2'));
+        self::assertFalse($architecture->canUse('L59M2', 'L0M0'));
+        self::assertFalse($architecture->canUse('L0M0', 'L0M1'));
+    }
+
+    public function testModuleOfWithManyModules(): void
+    {
+        $modules = [];
+        for ($i = 0; $i < 500; ++$i) {
+            $modules[] = new ModuleDefinition('M'.$i, 'App\\Module'.$i);
+        }
+        $modules[] = new ModuleDefinition('Deep', 'App\\Module7\\Domain\\Model');
+        $modules[] = new ModuleDefinition('Copy', 'App\\Module7');
+
+        $architecture = new ArchitectureDefinition($modules);
+
+        self::assertSame('M7', $architecture->moduleOf('App\\Module7\\Api\\Service')?->name, 'The first module of a namespace has priority.');
+        self::assertSame('M7', $architecture->moduleOf('App\\Module7\\Api\\Other')?->name);
+        self::assertSame('Deep', $architecture->moduleOf('App\\Module7\\Domain\\Model\\Order\\Line')?->name);
+        self::assertSame('M7', $architecture->moduleOf('App\\Module7\\Domain\\Service')?->name);
+        self::assertSame('M499', $architecture->moduleOf('App\\Module499\\Service')?->name);
+        self::assertNull($architecture->moduleOf('App\\Module500\\Service'));
+        self::assertNull($architecture->moduleOf('App\\Module500\\Other'));
+        self::assertNull($architecture->moduleOf('Service'));
+    }
+
     public function testMustCover(): void
     {
         $architecture = new ArchitectureDefinition(coveredNamespaces: ['App\Module', 'Shop']);
@@ -73,6 +113,9 @@ final class ArchitectureDefinitionTest extends TestCase
         self::assertTrue($architecture->mustCover('Shop\Cart'));
         self::assertFalse($architecture->mustCover('App\Kernel'));
         self::assertFalse($architecture->mustCover('App\ModuleExtra\Gateway'));
+        self::assertTrue($architecture->mustCover('App\Module\Billing\Other'));
+        self::assertTrue($architecture->mustCover('App\Module'));
+        self::assertFalse($architecture->mustCover('Kernel'));
         self::assertFalse((new ArchitectureDefinition())->mustCover('App\Module\Billing\Gateway'));
     }
 
@@ -87,5 +130,11 @@ final class ArchitectureDefinitionTest extends TestCase
         self::assertFalse($module->exports('App\Billing\Contract\Other'));
         self::assertFalse($module->exports('App\Billing\Internal\Gateway'));
         self::assertFalse($module->exports('App\Other\Api\ChargePayment'));
+        self::assertTrue($module->exports('App\Billing\Api'));
+        self::assertTrue($module->exports('App\Billing\Api\Dto\Deep\Money'));
+        self::assertFalse($module->exports('App\Billing\ApiExtra\Money'));
+        self::assertFalse($module->exports('App\Billing'));
+        self::assertFalse($module->exports('Api\ChargePayment'));
+        self::assertFalse((new ModuleDefinition('Billing', 'App\Billing'))->exports('App\Billing\Api\ChargePayment'));
     }
 }

@@ -18,6 +18,9 @@ namespace OpenSolid\ArchonBundle\Model;
  */
 final readonly class ModuleDefinition
 {
+    /** @var array<string, true> the full name of each export */
+    private array $exportIndex;
+
     /**
      * @param array<string, bool> $imports module name => transitive
      * @param list<string>        $exports namespaces or classes, relative to the module namespace
@@ -28,6 +31,11 @@ final readonly class ModuleDefinition
         public array $imports = [],
         public array $exports = [],
     ) {
+        $index = [];
+        foreach ($exports as $export) {
+            $index[$namespace.'\\'.$export] = true;
+        }
+        $this->exportIndex = $index;
     }
 
     /**
@@ -35,7 +43,7 @@ final readonly class ModuleDefinition
      */
     public function contains(string $class): bool
     {
-        return self::isInNamespace($class, $this->namespace);
+        return $class === $this->namespace || str_starts_with($class, $this->namespace.'\\');
     }
 
     /**
@@ -43,17 +51,21 @@ final readonly class ModuleDefinition
      */
     public function exports(string $class): bool
     {
-        foreach ($this->exports as $export) {
-            if (self::isInNamespace($class, $this->namespace.'\\'.$export)) {
-                return true;
-            }
+        if (!$this->exportIndex) {
+            return false;
         }
 
-        return false;
-    }
+        // An export is longer than the module namespace, thus the search stops there.
+        $min = \strlen($this->namespace);
 
-    private static function isInNamespace(string $class, string $namespace): bool
-    {
-        return $class === $namespace || str_starts_with($class, $namespace.'\\');
+        while (!isset($this->exportIndex[$class])) {
+            if (false === ($pos = strrpos($class, '\\')) || $pos <= $min) {
+                return false;
+            }
+
+            $class = substr($class, 0, $pos);
+        }
+
+        return true;
     }
 }

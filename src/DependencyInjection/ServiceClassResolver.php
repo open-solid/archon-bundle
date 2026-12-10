@@ -14,22 +14,30 @@ declare(strict_types=1);
 namespace OpenSolid\ArchonBundle\DependencyInjection;
 
 use Symfony\Component\DependencyInjection\ContainerBuilder;
+use Symfony\Component\DependencyInjection\Definition;
 
 /**
  * Finds the class of a service definition.
  */
 final class ServiceClassResolver
 {
-    public function resolve(ContainerBuilder $container, string $id): ?string
+    public function resolve(ContainerBuilder $container, Definition $definition): ?string
     {
-        $class = $container->getDefinition($id)->getClass();
+        $class = $definition->getClass();
 
         if (null === $class) {
             return null;
         }
 
-        $class = $container->getParameterBag()->resolveValue($class);
+        // Only a class with a parameter needs the parameter bag, which is slow.
+        if (str_contains($class, '%')) {
+            $class = $container->getParameterBag()->resolveValue($class);
 
-        return \is_string($class) ? ltrim($class, '\\') : null;
+            if (!\is_string($class)) {
+                return null;
+            }
+        }
+
+        return '\\' === ($class[0] ?? '') ? ltrim($class, '\\') : $class;
     }
 }

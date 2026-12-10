@@ -51,16 +51,19 @@ final readonly class ArchitectureAnalyzer
         $dependencies = [];
 
         foreach ($serviceDependencies as $serviceDependency) {
-            $key = $serviceDependency->source."\0".$serviceDependency->target;
-
-            if (isset($dependencies[$key])) {
+            if (null === $from = $architecture->moduleOf($serviceDependency->source)) {
                 continue;
             }
 
-            $from = $architecture->moduleOf($serviceDependency->source);
             $to = $architecture->moduleOf($serviceDependency->target);
 
-            if (null === $from || null === $to || $from === $to) {
+            if (null === $to || $from === $to) {
+                continue;
+            }
+
+            $key = $serviceDependency->source."\0".$serviceDependency->target;
+
+            if (isset($dependencies[$key])) {
                 continue;
             }
 
@@ -120,7 +123,7 @@ final readonly class ArchitectureAnalyzer
     {
         $uncovered = [];
         foreach ($serviceClasses as $class) {
-            if ($architecture->mustCover($class) && null === $architecture->moduleOf($class)) {
+            if (!isset($uncovered[$class]) && $architecture->mustCover($class) && null === $architecture->moduleOf($class)) {
                 $uncovered[$class] = true;
             }
         }

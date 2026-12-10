@@ -237,6 +237,36 @@ final class ArchitecturePassTest extends TestCase
         self::assertStringContainsString('Architecture violation: ', implode("\n", array_filter($container->getCompiler()->getLog(), \is_string(...))));
     }
 
+    public function testReportAcceptsAPercentSign(): void
+    {
+        $container = new ContainerBuilder();
+        $container->register(ArchitecturePass::REPORT_SERVICE, ArchitectureReport::class)->setPublic(true);
+        $architecture = new Architecture();
+        $architecture
+            ->module('50% Ordering')->namespace(self::NS.'\Ordering')->imports('100% Billing')
+            ->module('100% Billing')->namespace(self::NS.'\Billing');
+
+        $this->doCompile($container, $architecture, [PaymentGateway::class, PlaceOrderWithInternal::class], Mode::Report);
+
+        $report = $container->get(ArchitecturePass::REPORT_SERVICE);
+
+        self::assertInstanceOf(ArchitectureReport::class, $report);
+        self::assertSame(['50% Ordering', '100% Billing'], array_keys($report->modules));
+        self::assertSame(['100% Billing'], $report->getModuleDependencies('50% Ordering'));
+        self::assertSame(\sprintf('"%s" cannot depend on "%s": module "100%% Billing" does not export it.', PlaceOrderWithInternal::class, PaymentGateway::class), $report->violations[0]['message']);
+    }
+
+    public function testReportArgumentsAreTwoStringsForAllDependenciesAndViolations(): void
+    {
+        $container = new ContainerBuilder();
+        $definition = $container->register(ArchitecturePass::REPORT_SERVICE, ArchitectureReport::class)->setPublic(true);
+
+        $this->doCompile($container, $this->architecture(), [PaymentGateway::class, ChargePayment::class, PlaceOrder::class, PlaceOrderWithInternal::class], Mode::Report);
+
+        self::assertIsString($definition->getArgument(3));
+        self::assertIsString($definition->getArgument(4));
+    }
+
     public function testEnforceModeIsTheDefault(): void
     {
         $container = new ContainerBuilder();

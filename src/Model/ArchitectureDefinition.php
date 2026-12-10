@@ -19,16 +19,25 @@ namespace OpenSolid\ArchonBundle\Model;
  * @phpstan-type ModuleConfig array{namespace: string, imports: array<string, bool>, exports: list<string>}
  * @phpstan-type ArchitectureConfig array{modules: array<string, ModuleConfig>, prevent_circular_dependencies: bool, ignored: list<array{string, string}>, covered_namespaces: list<string>}
  */
-final readonly class ArchitectureDefinition
+final class ArchitectureDefinition
 {
     /** @var array<string, ModuleDefinition> */
-    public array $modules;
+    public readonly array $modules;
 
-    /** @var list<ModuleDefinition> the module with the longest namespace first */
-    private array $modulesByNamespace;
+    /** @var array<string, ModuleDefinition> namespace => module */
+    private readonly array $modulesByNamespace;
+
+    /** @var array<string, true> */
+    private readonly array $coveredIndex;
+
+    /** @var array<string, ModuleDefinition|false> namespace of a class => the module that owns it */
+    private array $owners = [];
+
+    /** @var array<string, bool> namespace of a class => its classes must be in a module */
+    private array $covered = [];
 
     /** @var array<string, array<string, true>> module name => names of the modules that it can use */
-    private array $usableModules;
+    private array $usableModules = [];
 
     /**
      * @param iterable<ModuleDefinition>  $modules
@@ -37,9 +46,9 @@ final readonly class ArchitectureDefinition
      */
     public function __construct(
         iterable $modules = [],
-        public bool $preventCircularDependencies = false,
-        public array $ignored = [],
-        public array $coveredNamespaces = [],
+        public readonly bool $preventCircularDependencies = false,
+        public readonly array $ignored = [],
+        public readonly array $coveredNamespaces = [],
     ) {
         $byName = [];
         foreach ($modules as $module) {
@@ -47,15 +56,13 @@ final readonly class ArchitectureDefinition
         }
         $this->modules = $byName;
 
-        $byNamespace = array_values($byName);
-        usort($byNamespace, static fn (ModuleDefinition $a, ModuleDefinition $b): int => \strlen($b->namespace) <=> \strlen($a->namespace));
+        $byNamespace = [];
+        foreach ($byName as $module) {
+            $byNamespace[$module->namespace] ??= $module;
+        }
         $this->modulesByNamespace = $byNamespace;
 
-        $usable = [];
-        foreach (array_keys($byName) as $name) {
-            $usable[$name] = self::resolveImports($byName, (string) $name);
-        }
-        $this->usableModules = $usable;
+        $this->coveredIndex = array_fill_keys($coveredNamespaces, true);
     }
 
     /**
@@ -72,17 +79,22 @@ final readonly class ArchitectureDefinition
     }
 
     /**
-     * Finds the module that owns a class.
+     * Finds the module that owns a class. The module with the longest namespace has priority.
      */
     public function moduleOf(string $class): ?ModuleDefinition
     {
-        foreach ($this->modulesByNamespace as $module) {
-            if ($module->contains($class)) {
-                return $module;
-            }
+        if (isset($this->modulesByNamespace[$class])) {
+            return $this->modulesByNamespace[$class];
         }
 
-        return null;
+        if (false === $pos = strrpos($class, '\\')) {
+            return null;
+        }
+
+        // The classes of one namespace have the same module, thus one search is sufficient for all of them.
+        $namespace = substr($class, 0, $pos);
+
+        return ($this->owners[$namespace] ??= self::findByNamespace($namespace, $this->modulesByNamespace) ?? false) ?: null;
     }
 
     /**
@@ -90,13 +102,21 @@ final readonly class ArchitectureDefinition
      */
     public function mustCover(string $class): bool
     {
-        foreach ($this->coveredNamespaces as $namespace) {
-            if ($class === $namespace || str_starts_with($class, $namespace.'\\')) {
-                return true;
-            }
+        if (!$this->coveredIndex) {
+            return false;
         }
 
-        return false;
+        if (isset($this->coveredIndex[$class])) {
+            return true;
+        }
+
+        if (false === $pos = strrpos($class, '\\')) {
+            return false;
+        }
+
+        $namespace = substr($class, 0, $pos);
+
+        return $this->covered[$namespace] ??= null !== self::findByNamespace($namespace, $this->coveredIndex);
     }
 
     /**
@@ -104,29 +124,58 @@ final readonly class ArchitectureDefinition
      */
     public function canUse(string $module, string $other): bool
     {
-        return isset($this->usableModules[$module][$other]);
+        return isset(($this->usableModules[$module] ??= $this->resolveUsableModules($module))[$other]);
+    }
+
+    /**
+     * Finds the entry of a namespace or of its nearest parent namespace.
+     *
+     * The search examines one array key for each level of the namespace.
+     * The number of entries has no effect on the search time.
+     *
+     * @template T
+     *
+     * @param array<string, T> $index namespace => entry
+     *
+     * @return T|null
+     */
+    private static function findByNamespace(string $namespace, array $index): mixed
+    {
+        while (!isset($index[$namespace])) {
+            if (false === $pos = strrpos($namespace, '\\')) {
+                return null;
+            }
+
+            $namespace = substr($namespace, 0, $pos);
+        }
+
+        return $index[$namespace];
     }
 
     /**
      * Finds the modules that a module can use: its imports, and the
      * modules that each transitive import can use.
      *
-     * @param array<string, ModuleDefinition> $modules
-     * @param array<string, true>             $visited
+     * The search visits each module one time only, thus the number of
+     * import paths between two modules has no effect on the search time.
      *
      * @return array<string, true>
      */
-    private static function resolveImports(array $modules, string $name, array $visited = []): array
+    private function resolveUsableModules(string $name): array
     {
-        $visited[$name] = true;
         $usable = [];
+        $visited = [$name => true];
+        $queue = [$name];
 
-        foreach ($modules[$name]->imports ?? [] as $import => $transitive) {
-            $import = (string) $import;
-            $usable[$import] = true;
+        while (null !== $current = array_pop($queue)) {
+            foreach ($this->modules[$current]->imports ?? [] as $import => $transitive) {
+                $import = (string) $import;
+                $usable[$import] = true;
 
-            if ($transitive && isset($modules[$import]) && !isset($visited[$import])) {
-                $usable += self::resolveImports($modules, $import, $visited);
+                if ($transitive && !isset($visited[$import]) && isset($this->modules[$import])) {
+                    $visited[$import] = true;
+                    $queue[] = $import;
+                }
             }
         }
 

@@ -13,6 +13,7 @@ declare(strict_types=1);
 
 namespace OpenSolid\ArchonBundle\DependencyInjection;
 
+use OpenSolid\ArchonBundle\Model\ArchitectureDefinition;
 use OpenSolid\ArchonBundle\Model\ServiceDependency;
 use Symfony\Component\DependencyInjection\ContainerBuilder;
 
@@ -22,7 +23,10 @@ use Symfony\Component\DependencyInjection\ContainerBuilder;
 interface DependencyCollectorInterface
 {
     /**
+     * The analysis uses only the dependencies between two different modules.
+     * A collector can omit all other dependencies, to do less work.
+     *
      * @return iterable<ServiceDependency>
      */
-    public function collect(ContainerBuilder $container): iterable;
+    public function collect(ContainerBuilder $container, ArchitectureDefinition $architecture): iterable;
 }

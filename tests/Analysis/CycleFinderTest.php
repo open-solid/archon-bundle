@@ -36,5 +36,21 @@ final class CycleFinderTest extends TestCase
         yield 'three nodes' => [['C' => ['A'], 'A' => ['B'], 'B' => ['C']], [['A', 'B', 'C', 'A']]];
         yield 'two cycles' => [['A' => ['B'], 'B' => ['A'], 'C' => ['D'], 'D' => ['C']], [['A', 'B', 'A'], ['C', 'D', 'C']]];
         yield 'cycle behind an entry node' => [['X' => ['A'], 'A' => ['B'], 'B' => ['A']], [['A', 'B', 'A']]];
+        yield 'two cycles through one node' => [['A' => ['B', 'C'], 'B' => ['A'], 'C' => ['A']], [['A', 'B', 'A'], ['A', 'C', 'A']]];
+        yield 'node with a link to itself' => [['A' => ['A']], [['A', 'A']]];
+    }
+
+    public function testLongChainDoesNotExceedTheCallStack(): void
+    {
+        $graph = [];
+        for ($i = 0; $i < 50_000; ++$i) {
+            $graph['N'.$i] = ['N'.($i + 1) => true];
+        }
+
+        self::assertSame([], (new CycleFinder())->find($graph));
+
+        $graph['N50000'] = ['N49998' => true];
+
+        self::assertSame([['N49998', 'N49999', 'N50000', 'N49998']], (new CycleFinder())->find($graph));
     }
 }

@@ -21,7 +21,8 @@
         "friendsofphp/php-cs-fixer": "^3.95",
         "phpstan/phpstan": "^2.4",
         "phpunit/phpunit": "^13.5",
-        "symfony/console": "^7.4 || ^8.0"
+        "symfony/console": "^7.4 || ^8.0",
+        "symfony/expression-language": "^7.4 || ^8.0"
     },
     "scripts": {
         "cs": "php-cs-fixer fix",

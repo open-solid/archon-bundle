@@ -28,8 +28,12 @@ final class ExportRule implements DependencyRuleInterface
 {
     public function check(ArchitectureDefinition $architecture, ModuleDefinition $from, ModuleDefinition $to, ServiceDependency $dependency): ?string
     {
-        foreach ([$dependency->target, ...$dependency->targetAliases] as $name) {
-            if ($to->exports($name)) {
+        if ($to->exports($dependency->target)) {
+            return null;
+        }
+
+        foreach ($dependency->targetAliases as $alias) {
+            if ($to->exports($alias)) {
                 return null;
             }
         }

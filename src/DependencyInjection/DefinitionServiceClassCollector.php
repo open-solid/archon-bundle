@@ -29,12 +29,12 @@ final readonly class DefinitionServiceClassCollector implements ServiceClassColl
 
     public function collect(ContainerBuilder $container): iterable
     {
-        foreach ($container->getDefinitions() as $id => $definition) {
+        foreach ($container->getDefinitions() as $definition) {
             if ($definition->isAbstract() || $definition->isSynthetic()) {
                 continue;
             }
 
-            if (null !== $class = $this->classResolver->resolve($container, $id)) {
+            if (null !== $class = $this->classResolver->resolve($container, $definition)) {
                 yield $class;
             }
         }

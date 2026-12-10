@@ -16,10 +16,10 @@ namespace OpenSolid\ArchonBundle\DependencyInjection\Compiler;
 use OpenSolid\ArchonBundle\Analysis\ArchitectureAnalyzer;
 use OpenSolid\ArchonBundle\Config\Architecture;
 use OpenSolid\ArchonBundle\Config\Mode;
+use OpenSolid\ArchonBundle\DependencyInjection\DefinitionDependencyCollector;
 use OpenSolid\ArchonBundle\DependencyInjection\DefinitionServiceClassCollector;
 use OpenSolid\ArchonBundle\DependencyInjection\DependencyCollectorInterface;
 use OpenSolid\ArchonBundle\DependencyInjection\ServiceClassCollectorInterface;
-use OpenSolid\ArchonBundle\DependencyInjection\ServiceGraphDependencyCollector;
 use OpenSolid\ArchonBundle\Exception\ArchitectureViolationException;
 use OpenSolid\ArchonBundle\Exception\InvalidArchitectureException;
 use OpenSolid\ArchonBundle\Model\ArchitectureDefinition;
@@ -56,7 +56,7 @@ final readonly class ArchitecturePass implements CompilerPassInterface
         ?ArchitectureAnalyzer $analyzer = null,
         ?ServiceClassCollectorInterface $classCollector = null,
     ) {
-        $this->collector = $collector ?? new ServiceGraphDependencyCollector();
+        $this->collector = $collector ?? new DefinitionDependencyCollector();
         $this->classCollector = $classCollector ?? new DefinitionServiceClassCollector();
         $this->analyzer = $analyzer ?? new ArchitectureAnalyzer();
     }
@@ -71,12 +71,17 @@ final readonly class ArchitecturePass implements CompilerPassInterface
         $architecture = ArchitectureDefinition::fromArray($config);
         $result = $this->analyzer->analyze(
             $architecture,
-            $architecture->modules ? $this->collector->collect($container) : [],
+            $architecture->modules ? $this->collector->collect($container, $architecture) : [],
             $architecture->coveredNamespaces ? $this->classCollector->collect($container) : [],
         );
 
         if ($container->hasDefinition(self::REPORT_SERVICE)) {
-            $container->getDefinition(self::REPORT_SERVICE)->setArguments(ArchitectureReport::createArguments($mode, $config, $result));
+            // A "%" in a module name or in a class is not the start of a parameter.
+            $arguments = $container->getParameterBag()->escapeValue(ArchitectureReport::createArguments($mode, $config, $result));
+
+            if (\is_array($arguments)) {
+                $container->getDefinition(self::REPORT_SERVICE)->setArguments($arguments);
+            }
         }
 
         if (!$messages = $result->getViolationMessages()) {
