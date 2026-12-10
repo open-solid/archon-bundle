@@ -5,8 +5,10 @@ declare(strict_types=1);
 namespace OpenSolid\ArchonBundle\Tests\DependencyInjection\Compiler;
 
 use OpenSolid\ArchonBundle\Architecture;
+use OpenSolid\ArchonBundle\ArchitectureReport;
 use OpenSolid\ArchonBundle\DependencyInjection\Compiler\ArchitecturePass;
 use OpenSolid\ArchonBundle\Exception\ArchitectureViolationException;
+use OpenSolid\ArchonBundle\Mode;
 use OpenSolid\ArchonBundle\Tests\Fixtures\Module\Billing\Api\ChargePayment;
 use OpenSolid\ArchonBundle\Tests\Fixtures\Module\Billing\Api\PaymentGatewayInterface;
 use OpenSolid\ArchonBundle\Tests\Fixtures\Module\Billing\Internal\PaymentGateway;
@@ -107,6 +109,85 @@ final class ArchitecturePassTest extends TestCase
         self::assertInstanceOf(RefundOrder::class, $container->get(RefundOrder::class));
     }
 
+    public function testIgnoredDependencyIsNotAViolation(): void
+    {
+        $architecture = $this->architecture()->ignore(PlaceOrderWithInternal::class, PaymentGateway::class);
+
+        $container = $this->compile($architecture, PaymentGateway::class, PlaceOrderWithInternal::class);
+
+        self::assertInstanceOf(PlaceOrderWithInternal::class, $container->get(PlaceOrderWithInternal::class));
+    }
+
+    public function testIgnoredDependencyThatIsNotAViolationIsAnError(): void
+    {
+        $architecture = $this->architecture()
+            ->ignore(PlaceOrder::class, ChargePayment::class)
+            ->ignore(PlaceOrderWithInternal::class, PaymentGateway::class);
+
+        $violations = $this->violations($architecture, PaymentGateway::class, ChargePayment::class, PlaceOrder::class);
+
+        self::assertSame([
+            \sprintf('The ignored dependency of "%s" on "%s" is not a violation. Remove it from the baseline.', PlaceOrder::class, ChargePayment::class),
+            \sprintf('The ignored dependency of "%s" on "%s" is not a violation. Remove it from the baseline.', PlaceOrderWithInternal::class, PaymentGateway::class),
+        ], $violations);
+    }
+
+    public function testIgnoredDependencyIsNotPartOfACycle(): void
+    {
+        $architecture = $this->architecture()->ignore(RefundOrder::class, FindOrder::class);
+
+        $container = $this->compile($architecture, PaymentGateway::class, ChargePayment::class, FindOrder::class, PlaceOrder::class, RefundOrder::class);
+
+        self::assertInstanceOf(RefundOrder::class, $container->get(RefundOrder::class));
+    }
+
+    public function testReportModeCompilesAndRecordsTheViolations(): void
+    {
+        $container = new ContainerBuilder();
+        $container->register(ArchitecturePass::REPORT_SERVICE, ArchitectureReport::class)->setPublic(true);
+        $architecture = $this->architecture()->ignore(RefundOrder::class, FindOrder::class);
+
+        $this->doCompile($container, $architecture, [PaymentGateway::class, ChargePayment::class, FindOrder::class, PlaceOrder::class, PlaceOrderWithInternal::class, RefundOrder::class], Mode::Report);
+
+        $report = $container->get(ArchitecturePass::REPORT_SERVICE);
+
+        self::assertInstanceOf(ArchitectureReport::class, $report);
+        self::assertSame(Mode::Report, $report->mode);
+        self::assertTrue($report->preventCircularDependencies);
+        self::assertSame(['Ordering', 'Billing'], array_keys($report->modules));
+        self::assertSame(['Billing'], $report->getModuleDependencies('Ordering'));
+        self::assertSame(['Ordering'], $report->getModuleDependencies('Billing'));
+        self::assertSame([
+            [
+                'type' => ArchitectureReport::TYPE_DEPENDENCY,
+                'message' => \sprintf('"%s" cannot depend on "%s": module "Billing" does not export it.', PlaceOrderWithInternal::class, PaymentGateway::class),
+                'source' => PlaceOrderWithInternal::class,
+                'target' => PaymentGateway::class,
+            ],
+        ], $report->violations);
+        self::assertSame([
+            ['from' => 'Billing', 'to' => 'Ordering', 'source' => RefundOrder::class, 'target' => FindOrder::class, 'status' => ArchitectureReport::STATUS_IGNORED],
+        ], $report->getIgnoredDependencies());
+        self::assertCount(2, $report->getDependenciesFrom('Ordering'));
+        self::assertCount(2, $report->getDependenciesTo('Billing'));
+        self::assertStringContainsString('Architecture violation: ', implode("\n", $container->getCompiler()->getLog()));
+    }
+
+    public function testEnforceModeIsTheDefault(): void
+    {
+        $container = new ContainerBuilder();
+        $container->setParameter(ArchitecturePass::MODE_PARAMETER, Mode::Report->value);
+
+        // The mode of the container parameter applies when the pass has no mode.
+        $this->doCompile($container, $this->architecture(), [PaymentGateway::class, PlaceOrderWithInternal::class], null);
+
+        self::assertInstanceOf(PlaceOrderWithInternal::class, $container->get(PlaceOrderWithInternal::class));
+
+        $this->expectException(ArchitectureViolationException::class);
+
+        $this->doCompile(new ContainerBuilder(), $this->architecture(), [PaymentGateway::class, PlaceOrderWithInternal::class], null);
+    }
+
     public function testServicesOutsideModulesAreIgnored(): void
     {
         $architecture = new Architecture();
@@ -184,13 +265,13 @@ final class ArchitecturePassTest extends TestCase
     /**
      * @param list<class-string> $services
      */
-    private function doCompile(ContainerBuilder $container, Architecture $architecture, array $services): ContainerBuilder
+    private function doCompile(ContainerBuilder $container, Architecture $architecture, array $services, ?Mode $mode = Mode::Enforce): ContainerBuilder
     {
         foreach ($services as $class) {
             $container->autowire($class)->setPublic(true);
         }
 
-        $container->addCompilerPass(new ArchitecturePass($architecture), PassConfig::TYPE_BEFORE_REMOVING);
+        $container->addCompilerPass(new ArchitecturePass($architecture, $mode), PassConfig::TYPE_BEFORE_REMOVING);
         $container->compile();
 
         return $container;

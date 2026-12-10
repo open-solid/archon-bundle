@@ -91,6 +91,19 @@ final class Module
     }
 
     /**
+     * Accepts a known violation: the dependency of one class on another class.
+     *
+     * @param class-string $source
+     * @param class-string $target
+     *
+     * @see Architecture::ignore()
+     */
+    public function ignore(string $source, string $target): Architecture
+    {
+        return $this->architecture->ignore($source, $target);
+    }
+
+    /**
      * @internal
      */
     public function getNamespace(): ?string

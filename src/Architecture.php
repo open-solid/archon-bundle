@@ -17,6 +17,8 @@ final class Architecture
     /** @var array<string, Module> */
     private array $modules = [];
     private bool $preventCircularDependencies = false;
+    /** @var array<string, array{string, string}> */
+    private array $ignored = [];
 
     public function module(string $name): Module
     {
@@ -42,9 +44,33 @@ final class Architecture
     }
 
     /**
+     * Accepts a known violation: the dependency of one class on another class.
+     *
+     * Use this as a baseline when you add the bundle to an existing application.
+     * An entry that is not a violation is an error, thus the baseline stays current.
+     *
+     * @param class-string $source the class of the service that has the dependency
+     * @param class-string $target the class of the service that it depends on
+     */
+    public function ignore(string $source, string $target): static
+    {
+        $source = ltrim($source, '\\');
+        $target = ltrim($target, '\\');
+
+        if ('' === $source || '' === $target) {
+            throw new InvalidArchitectureException('An ignored dependency needs a source class and a target class.');
+        }
+
+        $this->ignored[$source."\0".$target] = [$source, $target];
+
+        return $this;
+    }
+
+    /**
      * @return array{
      *     modules: array<string, array{namespace: string, imports: list<string>, exports: list<string>}>,
      *     prevent_circular_dependencies: bool,
+     *     ignored: list<array{string, string}>,
      * }
      *
      * @internal
@@ -87,6 +113,7 @@ final class Architecture
         return [
             'modules' => $modules,
             'prevent_circular_dependencies' => $this->preventCircularDependencies,
+            'ignored' => array_values($this->ignored),
         ];
     }
 }

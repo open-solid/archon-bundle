@@ -4,13 +4,17 @@ declare(strict_types=1);
 
 namespace OpenSolid\ArchonBundle;
 
+use OpenSolid\ArchonBundle\Command\DebugArchitectureCommand;
 use OpenSolid\ArchonBundle\DependencyInjection\Compiler\ArchitecturePass;
 use OpenSolid\ArchonBundle\Exception\InvalidArchitectureException;
 use Symfony\Component\Config\Definition\Configurator\DefinitionConfigurator;
+use Symfony\Component\Console\Application;
 use Symfony\Component\DependencyInjection\Compiler\PassConfig;
 use Symfony\Component\DependencyInjection\ContainerBuilder;
 use Symfony\Component\DependencyInjection\Loader\Configurator\ContainerConfigurator;
 use Symfony\Component\HttpKernel\Bundle\AbstractBundle;
+
+use function Symfony\Component\DependencyInjection\Loader\Configurator\service;
 
 final class ArchonBundle extends AbstractBundle
 {
@@ -20,6 +24,11 @@ final class ArchonBundle extends AbstractBundle
     {
         $definition->rootNode()
             ->children()
+                ->enumNode('mode')
+                    ->info('"enforce": a violation stops the container compilation. "report": the container compiles, and the "debug:architecture" command shows the violations.')
+                    ->values(array_column(Mode::cases(), 'value'))
+                    ->defaultValue(Mode::Enforce->value)
+                ->end()
                 ->scalarNode('architecture_file')
                     ->info('The PHP file that returns a closure to declare the architecture. The default is "'.self::DEFAULT_FILE.'".')
                     ->defaultNull()
@@ -36,10 +45,25 @@ final class ArchonBundle extends AbstractBundle
     }
 
     /**
-     * @param array{architecture_file: ?string} $config
+     * @param array{mode: string, architecture_file: ?string} $config
      */
     public function loadExtension(array $config, ContainerConfigurator $container, ContainerBuilder $builder): void
     {
+        $container->services()
+            ->set(ArchitecturePass::REPORT_SERVICE, ArchitectureReport::class)
+                ->args([$config['mode']])
+        ;
+
+        if (class_exists(Application::class)) {
+            $container->services()
+                ->set('archon.command.debug_architecture', DebugArchitectureCommand::class)
+                    ->args([service(ArchitecturePass::REPORT_SERVICE)])
+                    ->tag('console.command')
+            ;
+        }
+
+        $builder->setParameter(ArchitecturePass::MODE_PARAMETER, $config['mode']);
+
         $isDefault = null === $config['architecture_file'];
         $file = $builder->getParameterBag()->resolveValue($config['architecture_file'] ?? self::DEFAULT_FILE);
 
@@ -61,6 +85,6 @@ final class ArchonBundle extends AbstractBundle
         $architecture = new Architecture();
         $configure($architecture);
 
-        $builder->setParameter(ArchitecturePass::PARAMETER, $architecture->toArray());
+        $builder->setParameter(ArchitecturePass::ARCHITECTURE_PARAMETER, $architecture->toArray());
     }
 }

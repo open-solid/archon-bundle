@@ -39,6 +39,7 @@ final class ArchitectureTest extends TestCase
                 ],
             ],
             'prevent_circular_dependencies' => true,
+            'ignored' => [],
         ], $architecture->toArray());
     }
 
@@ -49,6 +50,20 @@ final class ArchitectureTest extends TestCase
 
         self::assertSame([], $architecture->toArray()['modules']['Billing']['exports']);
         self::assertFalse($architecture->toArray()['prevent_circular_dependencies']);
+    }
+
+    public function testIgnoredDependencies(): void
+    {
+        $architecture = new Architecture();
+        $result = $architecture
+            ->module('Billing')->namespace('App\Module\Billing')
+            ->ignore('\App\A', 'App\B')
+            ->ignore('App\A', 'App\B')
+            ->ignore('App\A', 'App\C')
+        ;
+
+        self::assertSame($architecture, $result);
+        self::assertSame([['App\A', 'App\B'], ['App\A', 'App\C']], $architecture->toArray()['ignored']);
     }
 
     public function testDuplicateModule(): void

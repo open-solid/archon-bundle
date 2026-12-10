@@ -11,6 +11,8 @@ use OpenSolid\ArchonBundle\Tests\Fixtures\Module\Ordering\Application\PlaceOrder
 use OpenSolid\ArchonBundle\Tests\Fixtures\Module\Ordering\Application\PlaceOrderWithInternal;
 use OpenSolid\ArchonBundle\Tests\Fixtures\TestKernel;
 use PHPUnit\Framework\TestCase;
+use Symfony\Bundle\FrameworkBundle\Console\Application;
+use Symfony\Component\Console\Tester\CommandTester;
 use Symfony\Component\Filesystem\Filesystem;
 
 final class ArchonBundleTest extends TestCase
@@ -43,5 +45,20 @@ final class ArchonBundleTest extends TestCase
         $this->expectExceptionMessageIsOrContains(\sprintf('"%s" cannot depend on "%s": module "Billing" does not export it.', PlaceOrderWithInternal::class, PaymentGateway::class));
 
         $kernel->boot();
+    }
+
+    public function testReportModeBootsWithViolationAndCommandShowsIt(): void
+    {
+        $kernel = new TestKernel($this->varDir, [PaymentGateway::class, PlaceOrderWithInternal::class], 'report');
+        $kernel->boot();
+
+        $command = (new Application($kernel))->find('debug:architecture');
+        $tester = new CommandTester($command);
+
+        self::assertSame(0, $tester->execute([]));
+        self::assertStringContainsString('Violations (1)', $tester->getDisplay());
+
+        self::assertSame(0, $tester->execute(['--baseline' => true]));
+        self::assertSame(\sprintf("->ignore(\\%s::class, \\%s::class)\n", PlaceOrderWithInternal::class, PaymentGateway::class), $tester->getDisplay(true));
     }
 }

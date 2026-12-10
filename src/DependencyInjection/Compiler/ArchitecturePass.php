@@ -5,7 +5,9 @@ declare(strict_types=1);
 namespace OpenSolid\ArchonBundle\DependencyInjection\Compiler;
 
 use OpenSolid\ArchonBundle\Architecture;
+use OpenSolid\ArchonBundle\ArchitectureReport;
 use OpenSolid\ArchonBundle\Exception\ArchitectureViolationException;
+use OpenSolid\ArchonBundle\Mode;
 use Symfony\Component\DependencyInjection\Compiler\AnalyzeServiceReferencesPass;
 use Symfony\Component\DependencyInjection\Compiler\CompilerPassInterface;
 use Symfony\Component\DependencyInjection\ContainerBuilder;
@@ -16,11 +18,15 @@ use Symfony\Component\DependencyInjection\ContainerBuilder;
  * Register this pass with PassConfig::TYPE_BEFORE_REMOVING. At that step
  * autowiring is complete, and unused services are still in the container.
  *
- * @phpstan-type ModuleConfig array{namespace: string, imports: list<string>, exports: list<string>}
+ * @phpstan-import-type ModuleConfig from ArchitectureReport
+ * @phpstan-import-type Dependency from ArchitectureReport
+ * @phpstan-import-type Violation from ArchitectureReport
  */
 final class ArchitecturePass implements CompilerPassInterface
 {
-    public const PARAMETER = '.archon.architecture';
+    public const ARCHITECTURE_PARAMETER = '.archon.architecture';
+    public const MODE_PARAMETER = '.archon.mode';
+    public const REPORT_SERVICE = 'archon.report';
 
     /** @var array<string, ModuleConfig> */
     private array $modules = [];
@@ -29,6 +35,7 @@ final class ArchitecturePass implements CompilerPassInterface
 
     public function __construct(
         private readonly ?Architecture $architecture = null,
+        private readonly ?Mode $mode = null,
     ) {
     }
 
@@ -36,16 +43,18 @@ final class ArchitecturePass implements CompilerPassInterface
     {
         if (null !== $this->architecture) {
             $config = $this->architecture->toArray();
-        } elseif ($container->hasParameter(self::PARAMETER)) {
-            /** @var array{modules: array<string, ModuleConfig>, prevent_circular_dependencies: bool} $config */
-            $config = $container->getParameter(self::PARAMETER);
+        } elseif ($container->hasParameter(self::ARCHITECTURE_PARAMETER)) {
+            /** @var array{modules: array<string, ModuleConfig>, prevent_circular_dependencies: bool, ignored: list<array{string, string}>} $config */
+            $config = $container->getParameter(self::ARCHITECTURE_PARAMETER);
         } else {
             return;
         }
 
-        if (!$config['modules']) {
-            return;
+        $mode = $this->mode;
+        if (null === $mode && $container->hasParameter(self::MODE_PARAMETER)) {
+            $mode = Mode::from((string) $container->getParameter(self::MODE_PARAMETER));
         }
+        $mode ??= Mode::Enforce;
 
         $this->modules = $config['modules'];
         $this->namespaces = [];
@@ -54,11 +63,104 @@ final class ArchitecturePass implements CompilerPassInterface
         }
         uksort($this->namespaces, static fn (string $a, string $b): int => \strlen($b) <=> \strlen($a));
 
+        $ignored = [];
+        foreach ($config['ignored'] as [$source, $target]) {
+            $ignored[$source."\0".$target] = [$source, $target];
+        }
+
+        $dependencies = $this->collectDependencies($container, $ignored);
+        $violations = [];
+        $moduleGraph = [];
+
+        foreach ($dependencies as $key => $dependency) {
+            if (ArchitectureReport::STATUS_IGNORED === $dependency['status']) {
+                // A dependency that the baseline accepts is not part of a cycle.
+                unset($ignored[$key]);
+            } else {
+                $moduleGraph[$dependency['from']][$dependency['to']] = true;
+            }
+
+            if (ArchitectureReport::STATUS_VIOLATION === $dependency['status']) {
+                $violations[] = [
+                    'type' => ArchitectureReport::TYPE_DEPENDENCY,
+                    'message' => \sprintf('"%s" cannot depend on "%s": %s.', $dependency['source'], $dependency['target'], $dependency['reason']),
+                    'source' => $dependency['source'],
+                    'target' => $dependency['target'],
+                ];
+            }
+        }
+
+        if ($config['prevent_circular_dependencies']) {
+            foreach ($this->findCycles($moduleGraph) as $cycle) {
+                $violations[] = [
+                    'type' => ArchitectureReport::TYPE_CYCLE,
+                    'message' => \sprintf('Circular dependency between modules: %s.', implode(' -> ', $cycle)),
+                    'source' => null,
+                    'target' => null,
+                ];
+            }
+        }
+
+        // The entries that remain did not agree with a violation.
+        foreach ($ignored as [$source, $target]) {
+            $violations[] = [
+                'type' => ArchitectureReport::TYPE_STALE_IGNORE,
+                'message' => \sprintf('The ignored dependency of "%s" on "%s" is not a violation. Remove it from the baseline.', $source, $target),
+                'source' => $source,
+                'target' => $target,
+            ];
+        }
+
+        if ($container->hasDefinition(self::REPORT_SERVICE)) {
+            $container->getDefinition(self::REPORT_SERVICE)->setArguments([
+                $mode->value,
+                $config['prevent_circular_dependencies'],
+                $this->modules,
+                array_map(static function (array $dependency): array {
+                    unset($dependency['reason']);
+
+                    return $dependency;
+                }, array_values($dependencies)),
+                $violations,
+            ]);
+        }
+
+        if (!$violations) {
+            return;
+        }
+
+        $messages = array_column($violations, 'message');
+
+        if (Mode::Enforce === $mode) {
+            throw new ArchitectureViolationException($messages);
+        }
+
+        foreach ($messages as $message) {
+            $container->log($this, 'Architecture violation: '.$message);
+        }
+    }
+
+    /**
+     * Finds the dependencies between services of different modules.
+     *
+     * @param array<string, array{string, string}> $ignored
+     *
+     * @return array<string, array{from: string, to: string, source: string, target: string, status: 'allowed'|'ignored'|'violation', reason: ?string}>
+     */
+    private function collectDependencies(ContainerBuilder $container, array $ignored): array
+    {
+        if (!$this->modules) {
+            return [];
+        }
+
         (new AnalyzeServiceReferencesPass())->process($container);
         $graph = $container->getCompiler()->getServiceReferenceGraph();
 
-        $aliases = $this->collectAliases($container);
-        $violations = [];
+        $aliases = [];
+        foreach ($container->getAliases() as $aliasId => $alias) {
+            $aliases[$this->resolveAlias($container, $aliasId)][] = $aliasId;
+        }
+
         $dependencies = [];
 
         foreach ($graph->getNodes() as $node) {
@@ -89,45 +191,30 @@ final class ArchitecturePass implements CompilerPassInterface
                     continue;
                 }
 
-                $dependencies[$from][$to] = true;
-
+                $reason = null;
                 if (!\in_array($to, $this->modules[$from]['imports'], true)) {
                     $reason = \sprintf('module "%s" does not import module "%s"', $from, $to);
                 } elseif (!$this->isExported($to, $target, $aliases[$targetId] ?? [])) {
                     $reason = \sprintf('module "%s" does not export it', $to);
-                } else {
-                    continue;
                 }
 
-                $violation = \sprintf('"%s" cannot depend on "%s": %s.', $source, $target, $reason);
-                $violations[$violation] = true;
+                $key = $source."\0".$target;
+                $dependencies[$key] = [
+                    'from' => $from,
+                    'to' => $to,
+                    'source' => $source,
+                    'target' => $target,
+                    'status' => match (true) {
+                        null === $reason => ArchitectureReport::STATUS_ALLOWED,
+                        isset($ignored[$key]) => ArchitectureReport::STATUS_IGNORED,
+                        default => ArchitectureReport::STATUS_VIOLATION,
+                    },
+                    'reason' => $reason,
+                ];
             }
         }
 
-        $violations = array_map(strval(...), array_keys($violations));
-
-        if ($config['prevent_circular_dependencies']) {
-            foreach ($this->findCycles($dependencies) as $cycle) {
-                $violations[] = \sprintf('Circular dependency between modules: %s.', implode(' -> ', $cycle));
-            }
-        }
-
-        if ($violations) {
-            throw new ArchitectureViolationException($violations);
-        }
-    }
-
-    /**
-     * @return array<string, list<string>> service id => ids of the aliases that point to it
-     */
-    private function collectAliases(ContainerBuilder $container): array
-    {
-        $aliases = [];
-        foreach ($container->getAliases() as $aliasId => $alias) {
-            $aliases[$this->resolveAlias($container, $aliasId)][] = $aliasId;
-        }
-
-        return $aliases;
+        return $dependencies;
     }
 
     private function resolveAlias(ContainerBuilder $container, string $id): string
@@ -194,16 +281,16 @@ final class ArchitecturePass implements CompilerPassInterface
     }
 
     /**
-     * @param array<string, array<string, true>> $dependencies
+     * @param array<string, array<string, true>> $graph
      *
      * @return list<list<string>>
      */
-    private function findCycles(array $dependencies): array
+    private function findCycles(array $graph): array
     {
         $cycles = [];
         $done = [];
 
-        $visit = static function (string $module, array $path) use (&$visit, &$cycles, &$done, $dependencies): void {
+        $visit = static function (string $module, array $path) use (&$visit, &$cycles, &$done, $graph): void {
             if (false !== $start = array_search($module, $path, true)) {
                 $cycle = \array_slice($path, $start);
                 // Start each cycle at its first module in alphabetical order, to report it one time only.
@@ -219,13 +306,13 @@ final class ArchitecturePass implements CompilerPassInterface
             }
 
             $path[] = $module;
-            foreach (array_keys($dependencies[$module] ?? []) as $next) {
+            foreach (array_keys($graph[$module] ?? []) as $next) {
                 $visit((string) $next, $path);
             }
             $done[$module] = true;
         };
 
-        foreach (array_keys($dependencies) as $module) {
+        foreach (array_keys($graph) as $module) {
             $visit((string) $module, []);
         }
 
