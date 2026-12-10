@@ -1,0 +1,110 @@
+<?php
+
+declare(strict_types=1);
+
+namespace OpenSolid\ArchonBundle\Tests;
+
+use OpenSolid\ArchonBundle\Architecture;
+use OpenSolid\ArchonBundle\Exception\InvalidArchitectureException;
+use PHPUnit\Framework\TestCase;
+
+final class ArchitectureTest extends TestCase
+{
+    public function testFluentDeclaration(): void
+    {
+        $architecture = new Architecture();
+        $result = $architecture
+            ->module('Ordering')
+                ->namespace('\App\Module\Ordering\\')
+                ->imports('Billing')
+                ->exports('Api', 'Contract\\')
+            ->module('Billing')
+                ->namespace('App\Module\Billing')
+                ->exports('Api')
+            ->preventCircularDependencies()
+        ;
+
+        self::assertSame($architecture, $result);
+        self::assertSame([
+            'modules' => [
+                'Ordering' => [
+                    'namespace' => 'App\Module\Ordering',
+                    'imports' => ['Billing'],
+                    'exports' => ['Api', 'Contract'],
+                ],
+                'Billing' => [
+                    'namespace' => 'App\Module\Billing',
+                    'imports' => [],
+                    'exports' => ['Api'],
+                ],
+            ],
+            'prevent_circular_dependencies' => true,
+        ], $architecture->toArray());
+    }
+
+    public function testModuleIsInternalByDefault(): void
+    {
+        $architecture = new Architecture();
+        $architecture->module('Billing')->namespace('App\Module\Billing');
+
+        self::assertSame([], $architecture->toArray()['modules']['Billing']['exports']);
+        self::assertFalse($architecture->toArray()['prevent_circular_dependencies']);
+    }
+
+    public function testDuplicateModule(): void
+    {
+        $architecture = new Architecture();
+        $architecture->module('Billing');
+
+        $this->expectException(InvalidArchitectureException::class);
+        $this->expectExceptionMessageIsOrContains('Module "Billing" is already defined.');
+
+        $architecture->module('Billing');
+    }
+
+    public function testMissingNamespace(): void
+    {
+        $architecture = new Architecture();
+        $architecture->module('Billing');
+
+        $this->expectException(InvalidArchitectureException::class);
+        $this->expectExceptionMessageIsOrContains('Module "Billing" has no namespace.');
+
+        $architecture->toArray();
+    }
+
+    public function testUnknownImport(): void
+    {
+        $architecture = new Architecture();
+        $architecture->module('Ordering')->namespace('App\Ordering')->imports('Billing');
+
+        $this->expectException(InvalidArchitectureException::class);
+        $this->expectExceptionMessageIsOrContains('Module "Ordering" imports the unknown module "Billing".');
+
+        $architecture->toArray();
+    }
+
+    public function testSelfImport(): void
+    {
+        $architecture = new Architecture();
+        $architecture->module('Ordering')->namespace('App\Ordering')->imports('Ordering');
+
+        $this->expectException(InvalidArchitectureException::class);
+        $this->expectExceptionMessageIsOrContains('Module "Ordering" cannot import itself.');
+
+        $architecture->toArray();
+    }
+
+    public function testSharedNamespace(): void
+    {
+        $architecture = new Architecture();
+        $architecture
+            ->module('Ordering')->namespace('App\Shop')
+            ->module('Billing')->namespace('App\Shop');
+
+        $this->expectException(InvalidArchitectureException::class);
+        $this->expectExceptionMessageIsOrContains('Modules "Ordering" and "Billing" use the same namespace "App\Shop".');
+
+        $architecture->toArray();
+    }
+}

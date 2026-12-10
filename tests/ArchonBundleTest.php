@@ -1,0 +1,47 @@
+<?php
+
+declare(strict_types=1);
+
+namespace OpenSolid\ArchonBundle\Tests;
+
+use OpenSolid\ArchonBundle\Exception\ArchitectureViolationException;
+use OpenSolid\ArchonBundle\Tests\Fixtures\Module\Billing\Api\ChargePayment;
+use OpenSolid\ArchonBundle\Tests\Fixtures\Module\Billing\Internal\PaymentGateway;
+use OpenSolid\ArchonBundle\Tests\Fixtures\Module\Ordering\Application\PlaceOrder;
+use OpenSolid\ArchonBundle\Tests\Fixtures\Module\Ordering\Application\PlaceOrderWithInternal;
+use OpenSolid\ArchonBundle\Tests\Fixtures\TestKernel;
+use PHPUnit\Framework\TestCase;
+use Symfony\Component\Filesystem\Filesystem;
+
+final class ArchonBundleTest extends TestCase
+{
+    private string $varDir;
+
+    protected function setUp(): void
+    {
+        $this->varDir = sys_get_temp_dir().'/archon-bundle-'.bin2hex(random_bytes(6));
+    }
+
+    protected function tearDown(): void
+    {
+        (new Filesystem())->remove($this->varDir);
+    }
+
+    public function testKernelBootsWithValidArchitecture(): void
+    {
+        $kernel = new TestKernel($this->varDir, [PaymentGateway::class, ChargePayment::class, PlaceOrder::class]);
+        $kernel->boot();
+
+        self::assertInstanceOf(PlaceOrder::class, $kernel->getContainer()->get(PlaceOrder::class));
+    }
+
+    public function testKernelDoesNotBootWithViolation(): void
+    {
+        $kernel = new TestKernel($this->varDir, [PaymentGateway::class, PlaceOrderWithInternal::class]);
+
+        $this->expectException(ArchitectureViolationException::class);
+        $this->expectExceptionMessageIsOrContains(\sprintf('"%s" cannot depend on "%s": module "Billing" does not export it.', PlaceOrderWithInternal::class, PaymentGateway::class));
+
+        $kernel->boot();
+    }
+}
