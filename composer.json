@@ -1,0 +1,15 @@
+{
+    "name": "open-solid/archon-bundle",
+    "description": "Architectural boundary checks for Symfony applications",
+    "type": "symfony-bundle",
+    "license": "MIT",
+    "require": {
+        "php": ">=8.2",
+        "symfony/framework-bundle": "^7.4 || ^8.0"
+    },
+    "autoload": {
+        "psr-4": {
+            "OpenSolid\\ArchonBundle\\": "src/"
+        }
+    }
+}
