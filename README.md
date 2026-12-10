@@ -2,6 +2,12 @@
 
 ArchonBundle is a Symfony bundle that checks architectural boundaries during container compilation. If a service breaks a rule, the container does not compile.
 
+## Install
+
+```sh
+composer require open-solid/archon-bundle
+```
+
 ## Declare the architecture
 
 Create `config/archon.php` in the application. The file returns a closure that declares the modules.
@@ -25,4 +31,4 @@ return static function (Architecture $architecture): void {
 
 ## Learn more
 
-Refer to the [guide](docs/guide.md) for the installation, the rules, the configuration, the baseline, and the debug command.
+Refer to the [guide](docs/guide.md) for the bundle registration, the rules, the configuration, the baseline, and the debug command.
