@@ -45,8 +45,7 @@ It cannot use Domain directly even though Application can.
 
 ### Shared Core
 
-The same rules apply to Shared Core, Store and Billing. Archon checks the
-layer of the concrete service behind a Symfony alias.
+The same rules apply to Shared Core, Store and Billing.
 
 | Source under `App` | Target under `App` | Result |
 | --- | --- | --- |
@@ -54,6 +53,48 @@ layer of the concrete service behind a Symfony alias.
 | `Store\Product\Infrastructure\Queue\Handler` | `Shared\Core\Infrastructure\Worker\Job` | Allowed |
 | `Store\Product\Application\Publish` | `Shared\Core\Infrastructure\Worker\Job` | Violation |
 | `Billing\Presentation\Controller` | `Shared\Core\Domain\Money` | Violation |
+
+### Interfaces
+
+The target of a dependency is the type that the code declares, when that type
+is in a layer. It is not the class of the service that the container injects.
+Thus the Application layer can use a repository interface of the Domain layer,
+although its implementation is in the Infrastructure layer:
+
+```php
+namespace App\Store\Order\Application\Place;
+
+use App\Store\Order\Domain\Repository\OrderRepository;
+
+final readonly class PlaceOrderHandler
+{
+    // The container injects DoctrineOrderRepository.
+    public function __construct(private OrderRepository $orders) {}
+}
+```
+
+| Declaration in `PlaceOrderHandler` | Target of the dependency | Result |
+| --- | --- | --- |
+| `OrderRepository $orders` | The interface, in Domain | Allowed |
+| `DoctrineOrderRepository $orders` | The class, in Infrastructure | Violation |
+| `#[Autowire(service: DoctrineOrderRepository::class)] OrderRepository $orders` | The class, in Infrastructure | Violation |
+| `#[AutowireServiceClosure(OrderRepository::class)] \Closure $orders` | The interface, in Domain | Allowed |
+
+The rules of the layer of the interface apply, so an interface does not bypass a rule.
+
+Archon reads the declared type from a constructor parameter, a parameter of a
+method call or of a static factory, and a property. How the container selects
+the implementation has no effect: an alias, an alias of named autowiring, a
+decorator, a lazy argument and an explicit argument give the same result.
+
+Archon uses the class of the injected service in the other cases: the declared
+type is in no layer, the parameter has no type or a union type, or the service
+comes through a factory service, an iterator, a locator, an inline service or
+an expression.
+
+If a baseline has an `ignore()` entry for a handler and the implementation of
+an interface, remove the entry. Archon reports an entry that matches no
+violation.
 
 ### Isolate a layer
 

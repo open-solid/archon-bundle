@@ -7,6 +7,11 @@ namespace OpenSolid\ArchonBundle\Tests\DependencyInjection;
 use OpenSolid\ArchonBundle\DependencyInjection\DefinitionDependencyCollector;
 use OpenSolid\ArchonBundle\Model\ArchitectureDefinition;
 use OpenSolid\ArchonBundle\Model\LayerDefinition;
+use OpenSolid\ArchonBundle\Tests\Fixtures\Shop\Billing\Api\PaymentGatewayInterface;
+use OpenSolid\ArchonBundle\Tests\Fixtures\Shop\Billing\Internal\PaymentGateway;
+use OpenSolid\ArchonBundle\Tests\Fixtures\Shop\Ordering\Application\PlaceOrderWithContract;
+use OpenSolid\ArchonBundle\Tests\Fixtures\Shop\Ordering\Application\PlaceOrderWithInternal;
+use OpenSolid\ArchonBundle\Tests\Fixtures\Shop\Ordering\Application\PlaceOrderWithSetters;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\DependencyInjection\Argument\IteratorArgument;
 use Symfony\Component\DependencyInjection\Argument\ServiceClosureArgument;
@@ -71,7 +76,7 @@ final class DefinitionDependencyCollectorTest extends TestCase
         ], $this->collect($container));
     }
 
-    public function testReferenceThroughAliases(): void
+    public function testReferenceToAliasOfATypeOfALayer(): void
     {
         $container = $this->container('gateway');
         $container->setAlias('billing.gateway.default', 'billing.gateway');
@@ -83,8 +88,121 @@ final class DefinitionDependencyCollectorTest extends TestCase
         $dependencies = iterator_to_array((new DefinitionDependencyCollector())->collect($container, $this->architecture()), false);
 
         self::assertCount(1, $dependencies);
-        self::assertSame('App\Billing\Gateway', $dependencies[0]->target);
+        self::assertSame('App\Billing\Api\GatewayInterface', $dependencies[0]->target);
         self::assertSame(['billing.gateway.default', 'App\Billing\Api\GatewayInterface'], $dependencies[0]->targetAliases);
+    }
+
+    public function testReferenceToAliasThatIsNotATypeOfALayer(): void
+    {
+        $container = $this->container('gateway');
+        $container->setAlias('billing.gateway.default', 'billing.gateway');
+        $container->setAlias('Psr\Gateway\GatewayInterface', 'billing.gateway');
+        $container->register('ordering.place', 'App\Ordering\PlaceOrder')
+            ->addArgument(new Reference('billing.gateway.default'))
+            ->addArgument(new Reference('Psr\Gateway\GatewayInterface'));
+
+        self::assertSame([
+            ['App\Ordering\PlaceOrder', 'App\Billing\Gateway'],
+            ['App\Ordering\PlaceOrder', 'App\Billing\Gateway'],
+        ], $this->collect($container));
+    }
+
+    public function testReferenceToAliasOfNamedAutowiring(): void
+    {
+        $container = $this->container('gateway');
+        $container->setAlias('App\Billing\Api\GatewayInterface $defaultGateway', 'billing.gateway');
+        $container->register('ordering.place', 'App\Ordering\PlaceOrder')
+            ->addArgument(new Reference('App\Billing\Api\GatewayInterface $defaultGateway'));
+
+        self::assertSame([['App\Ordering\PlaceOrder', 'App\Billing\Api\GatewayInterface']], $this->collect($container));
+    }
+
+    public function testAliasOfATypeOfTheSameLayerIsNotADependency(): void
+    {
+        $container = $this->container('gateway');
+        $container->setAlias('App\Ordering\GatewayInterface', 'billing.gateway');
+        $container->register('ordering.place', 'App\Ordering\PlaceOrder')
+            ->addArgument(new Reference('App\Ordering\GatewayInterface'));
+
+        self::assertSame([], $this->collect($container));
+    }
+
+    /**
+     * Symfony replaces a reference to an alias with the id of the service,
+     * thus the declared type tells which alias the service uses.
+     */
+    public function testDeclaredTypeOfResolvedReference(): void
+    {
+        $container = new ContainerBuilder();
+        $container->register('gateway', PaymentGateway::class);
+        $container->setAlias(PaymentGatewayInterface::class, 'gateway');
+        $container->setAlias(PaymentGatewayInterface::class.' $backup', 'gateway');
+        $container->register('constructor', PlaceOrderWithContract::class)
+            ->addArgument(new Reference('gateway'));
+        $container->register('named', PlaceOrderWithContract::class)
+            ->setArgument('$gateway', new Reference('gateway'));
+        $container->register('members', PlaceOrderWithSetters::class)
+            ->addMethodCall('setGateway', [new Reference('gateway')])
+            ->addMethodCall('addGateways', [new Reference('gateway'), new Reference('gateway')])
+            ->setProperty('gateway', new Reference('gateway'));
+        $container->register('concrete', PlaceOrderWithInternal::class)
+            ->addArgument(new Reference('gateway'));
+        $container->register('untyped', PlaceOrderWithSetters::class)
+            ->addMethodCall('setAny', [new Reference('gateway')])
+            ->addMethodCall('missing', [new Reference('gateway')])
+            ->setProperty('missing', new Reference('gateway'));
+        $container->register('static_factory', PlaceOrderWithSetters::class)
+            ->setFactory([PlaceOrderWithSetters::class, 'create'])
+            ->addArgument(new Reference('gateway'));
+        $container->register('service_factory', PlaceOrderWithContract::class)
+            ->setFactory([new Reference('factory'), 'create'])
+            ->addArgument(new Reference('gateway'));
+        $container->register('both', PlaceOrderWithContract::class)
+            ->addArgument(new Reference('gateway'))
+            ->addMethodCall('setGateways', [[new Reference('gateway')]]);
+
+        $architecture = new ArchitectureDefinition([
+            new LayerDefinition('Application'),
+            new LayerDefinition('Api'),
+            new LayerDefinition('Internal'),
+        ]);
+        $pairs = [];
+        foreach ((new DefinitionDependencyCollector())->collect($container, $architecture) as $dependency) {
+            $pairs[] = [$dependency->source, $dependency->target];
+        }
+
+        self::assertSame([
+            [PlaceOrderWithContract::class, PaymentGatewayInterface::class],
+            [PlaceOrderWithContract::class, PaymentGatewayInterface::class],
+            [PlaceOrderWithSetters::class, PaymentGatewayInterface::class],
+            [PlaceOrderWithInternal::class, PaymentGateway::class],
+            [PlaceOrderWithSetters::class, PaymentGateway::class],
+            [PlaceOrderWithSetters::class, PaymentGatewayInterface::class],
+            [PlaceOrderWithContract::class, PaymentGateway::class],
+            [PlaceOrderWithContract::class, PaymentGateway::class],
+            [PlaceOrderWithContract::class, PaymentGatewayInterface::class],
+        ], $pairs);
+    }
+
+    public function testClassThatPhpCannotLoadHasNoDeclaredTypes(): void
+    {
+        $autoloader = static function (string $class): void {
+            if ('App\Ordering\Broken' === $class) {
+                throw new \Error('Class "App\Missing\Base" not found');
+            }
+        };
+        spl_autoload_register($autoloader);
+
+        try {
+            $container = $this->container('gateway');
+            $container->setResourceTracking(false);
+            $container->register('ordering.broken', 'App\Ordering\Broken')
+                ->addArgument(new Reference('billing.gateway'));
+
+            self::assertSame([['App\Ordering\Broken', 'App\Billing\Gateway']], $this->collect($container));
+        } finally {
+            spl_autoload_unregister($autoloader);
+        }
     }
 
     public function testAliasCycleDoesNotCauseAnEndlessSearch(): void
