@@ -17,38 +17,35 @@ use OpenSolid\ArchonBundle\Exception\InvalidArchitectureException;
 use OpenSolid\ArchonBundle\Model\ArchitectureDefinition;
 
 /**
- * Declares the modules of an application and the rules between them.
- *
- * A module is internal by default. Other modules can use only the
- * namespaces that the module exports.
+ * Declares the layers of an application and the rules between them.
  *
  * @phpstan-import-type ArchitectureConfig from ArchitectureDefinition
  */
 final class Architecture
 {
-    /** @var array<string, Module> */
-    private array $modules = [];
+    /** @var array<string, Layer> */
+    private array $layers = [];
     private bool $preventCircularDependencies = false;
     /** @var array<string, true> */
     private array $coveredNamespaces = [];
     /** @var array<string, array{string, string}> */
     private array $ignored = [];
 
-    public function module(string $name): Module
+    public function layer(string $name): Layer
     {
         if ('' === $name) {
-            throw new InvalidArchitectureException('A module name cannot be empty.');
+            throw new InvalidArchitectureException('A layer name cannot be empty.');
         }
 
-        if (isset($this->modules[$name])) {
-            throw new InvalidArchitectureException(\sprintf('Module "%s" is already defined.', $name));
+        if (isset($this->layers[$name])) {
+            throw new InvalidArchitectureException(\sprintf('Layer "%s" is already defined.', $name));
         }
 
-        return $this->modules[$name] = new Module($this, $name);
+        return $this->layers[$name] = new Layer($this, $name);
     }
 
     /**
-     * Rejects dependency cycles between modules.
+     * Rejects dependency cycles between layers.
      */
     public function preventCircularDependencies(bool $prevent = true): static
     {
@@ -58,10 +55,10 @@ final class Architecture
     }
 
     /**
-     * Rejects services that are in no module.
+     * Rejects services that are in no layer.
      *
      * Each service with a class in one of the given namespaces must be in a
-     * module. Without this, a new directory outside all modules gets no checks.
+     * layer. Without this, a new directory outside all layers gets no checks.
      */
     public function preventUncoveredServices(string $namespace, string ...$namespaces): static
     {
@@ -108,42 +105,47 @@ final class Architecture
      */
     public function toArray(): array
     {
-        $modules = [];
+        $layers = [];
         $namespaces = [];
 
-        foreach ($this->modules as $name => $module) {
-            $namespace = $module->getNamespace();
+        foreach ($this->layers as $name => $layer) {
+            $namespace = $layer->getNamespace();
 
-            if (null === $namespace) {
-                throw new InvalidArchitectureException(\sprintf('Module "%s" has no namespace. Call "->namespace()" on it.', $name));
-            }
-
-            if (isset($namespaces[$namespace])) {
-                throw new InvalidArchitectureException(\sprintf('Modules "%s" and "%s" use the same namespace "%s".', $namespaces[$namespace], $name, $namespace));
-            }
-
-            $namespaces[$namespace] = $name;
-
-            foreach (array_keys($module->getImports()) as $import) {
-                $import = (string) $import;
-                if ($import === $name) {
-                    throw new InvalidArchitectureException(\sprintf('Module "%s" cannot import itself.', $name));
+            if (null !== $namespace) {
+                if (isset($namespaces[$namespace])) {
+                    throw new InvalidArchitectureException(\sprintf('Layers "%s" and "%s" use the same namespace "%s".', $namespaces[$namespace], $name, $namespace));
                 }
 
-                if (!isset($this->modules[$import])) {
-                    throw new InvalidArchitectureException(\sprintf('Module "%s" imports the unknown module "%s".', $name, $import));
-                }
+                $namespaces[$namespace] = $name;
             }
 
-            $modules[$name] = [
+            $layers[$name] = [
                 'namespace' => $namespace,
-                'imports' => $module->getImports(),
-                'exports' => $module->getExports(),
+                'can_use' => $layer->getAllowedLayers(),
+                'isolated' => $layer->isIsolated(),
             ];
         }
 
+        foreach ($layers as $name => $config) {
+            foreach ($config['can_use'] as $target) {
+                if ($target === (string) $name) {
+                    throw new InvalidArchitectureException(\sprintf('Layer "%s" cannot reference itself.', $name));
+                }
+
+                if (isset($namespaces[$target])) {
+                    continue;
+                }
+
+                $pos = strrpos($target, '\\');
+                $short = false === $pos ? $target : substr($target, $pos + 1);
+                if (!isset($layers[$short]) || (false !== $pos && null !== $layers[$short]['namespace'])) {
+                    throw new InvalidArchitectureException(\sprintf('Layer "%s" references the unknown layer "%s".', $name, $target));
+                }
+            }
+        }
+
         return [
-            'modules' => $modules,
+            'layers' => $layers,
             'prevent_circular_dependencies' => $this->preventCircularDependencies,
             'ignored' => array_values($this->ignored),
             'covered_namespaces' => array_map(strval(...), array_keys($this->coveredNamespaces)),

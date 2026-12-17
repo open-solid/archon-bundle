@@ -2,9 +2,9 @@
 
 declare(strict_types=1);
 
-namespace OpenSolid\ArchonBundle\Tests\Fixtures\Module\Ordering\Application;
+namespace OpenSolid\ArchonBundle\Tests\Fixtures\Shop\Ordering\Application;
 
-use OpenSolid\ArchonBundle\Tests\Fixtures\Module\Ledger\Api\Journal;
+use OpenSolid\ArchonBundle\Tests\Fixtures\Shop\Ledger\Api\Journal;
 
 final readonly class PlaceOrderWithLedger
 {

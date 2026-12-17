@@ -14,7 +14,7 @@ declare(strict_types=1);
 namespace OpenSolid\ArchonBundle\DependencyInjection;
 
 use OpenSolid\ArchonBundle\Model\ArchitectureDefinition;
-use OpenSolid\ArchonBundle\Model\ModuleDefinition;
+use OpenSolid\ArchonBundle\Model\LayerDefinition;
 use OpenSolid\ArchonBundle\Model\ServiceDependency;
 use Symfony\Component\DependencyInjection\Alias;
 use Symfony\Component\DependencyInjection\Argument\ArgumentInterface;
@@ -32,7 +32,7 @@ use Symfony\Component\ExpressionLanguage\ExpressionLanguage as BaseExpressionLan
  * the method calls and the configurator of a service. This includes the
  * references in inline services, in lazy arguments and in expressions.
  *
- * It reads only the services of the modules. Thus the services of the
+ * It reads only the services of the layers. Thus the services of the
  * vendor packages, which are the larger part of a container, add almost
  * no time. It does not use the service reference graph of Symfony, which
  * makes one object for each service and for each reference of the container.
@@ -49,7 +49,7 @@ final readonly class DefinitionDependencyCollector implements DependencyCollecto
         $definitions = $container->getDefinitions();
         $aliases = $container->getAliases();
         $aliasIndex = null;
-        /** @var array<string, array{string, string, ModuleDefinition}|false> $targets referenced id => service id, class and module */
+        /** @var array<string, array{string, string, LayerDefinition}|false> $targets referenced id => service id, class and layer */
         $targets = [];
 
         foreach ($definitions as $definition) {
@@ -61,7 +61,7 @@ final readonly class DefinitionDependencyCollector implements DependencyCollecto
                 continue;
             }
 
-            if (null === $from = $architecture->moduleOf($source)) {
+            if (null === $from = $architecture->layerOf($source)) {
                 continue;
             }
 
@@ -71,7 +71,7 @@ final readonly class DefinitionDependencyCollector implements DependencyCollecto
             foreach ($ids as $id => $_) {
                 $target = $targets[$id] ??= $this->resolveTarget((string) $id, $container, $architecture, $definitions, $aliases);
 
-                if (false === $target || $from === $target[2]) {
+                if (false === $target || ($from === $target[2] && !$from->isolated)) {
                     continue;
                 }
 
@@ -166,7 +166,7 @@ final readonly class DefinitionDependencyCollector implements DependencyCollecto
      * @param array<string, Definition> $definitions
      * @param array<string, Alias>      $aliases
      *
-     * @return array{string, string, ModuleDefinition}|false false when the service does not exist, or it is in no module
+     * @return array{string, string, LayerDefinition}|false false when the service does not exist, or it is in no layer
      */
     private function resolveTarget(string $id, ContainerBuilder $container, ArchitectureDefinition $architecture, array $definitions, array $aliases): array|false
     {
@@ -180,11 +180,11 @@ final readonly class DefinitionDependencyCollector implements DependencyCollecto
             return false;
         }
 
-        if (null === $module = $architecture->moduleOf($class)) {
+        if (null === $layer = $architecture->layerOf($class)) {
             return false;
         }
 
-        return [$id, $class, $module];
+        return [$id, $class, $layer];
     }
 
     /**

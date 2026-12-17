@@ -2,19 +2,14 @@
 
 Features to add later. Most of them come from a comparison with Deptrac.
 
-## High value, small work
-
-- **Internal attribute.** An `#[Internal]` attribute on a class overrides the exports of its module. An `#[Export]` attribute does the opposite. Both let a class declare its own visibility, without an `Api` namespace.
-
 ## High value, medium work
 
-- **Mermaid diagram.** `debug:architecture --format=mermaid` writes the real module graph. `ArchitectureReport` already has the necessary data.
+- **Mermaid diagram.** `debug:architecture --format=mermaid` writes the real layer graph. `ArchitectureReport` already has the necessary data.
 - **Service locator checks.** The compiler pass follows a dependency through a service locator to its targets. This is the largest blind spot of the current pass.
 
 ## Lower value
 
-- **More selection methods.** Select the services of a module by attribute or by service tag, not only by namespace.
-- **Layers in a module.** A rule such as "Domain cannot depend on Infrastructure" in each module.
+- **More selection methods.** Select the services of a layer by attribute or by service tag, not only by namespace.
 
 ## Not planned
 

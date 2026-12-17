@@ -14,12 +14,11 @@ declare(strict_types=1);
 namespace OpenSolid\ArchonBundle\Analysis;
 
 use OpenSolid\ArchonBundle\Analysis\Rule\DependencyRuleInterface;
-use OpenSolid\ArchonBundle\Analysis\Rule\ExportRule;
-use OpenSolid\ArchonBundle\Analysis\Rule\ImportRule;
+use OpenSolid\ArchonBundle\Analysis\Rule\LayerRule;
 use OpenSolid\ArchonBundle\Model\ArchitectureDefinition;
 use OpenSolid\ArchonBundle\Model\Dependency;
 use OpenSolid\ArchonBundle\Model\DependencyStatus;
-use OpenSolid\ArchonBundle\Model\ModuleDefinition;
+use OpenSolid\ArchonBundle\Model\LayerDefinition;
 use OpenSolid\ArchonBundle\Model\ServiceDependency;
 use OpenSolid\ArchonBundle\Model\Violation;
 
@@ -37,7 +36,7 @@ final readonly class ArchitectureAnalyzer
      */
     public function __construct(?iterable $rules = null, ?CycleFinder $cycleFinder = null)
     {
-        $this->rules = null === $rules ? [new ImportRule(), new ExportRule()] : array_values([...$rules]);
+        $this->rules = null === $rules ? [new LayerRule()] : array_values([...$rules]);
         $this->cycleFinder = $cycleFinder ?? new CycleFinder();
     }
 
@@ -51,13 +50,13 @@ final readonly class ArchitectureAnalyzer
         $dependencies = [];
 
         foreach ($serviceDependencies as $serviceDependency) {
-            if (null === $from = $architecture->moduleOf($serviceDependency->source)) {
+            if (null === $from = $architecture->layerOf($serviceDependency->source)) {
                 continue;
             }
 
-            $to = $architecture->moduleOf($serviceDependency->target);
+            $to = $architecture->layerOf($serviceDependency->target);
 
-            if (null === $to || $from === $to) {
+            if (null === $to || ($from === $to && !$from->isolated)) {
                 continue;
             }
 
@@ -68,6 +67,10 @@ final readonly class ArchitectureAnalyzer
             }
 
             $reason = $this->findViolationReason($architecture, $from, $to, $serviceDependency);
+            if ($from === $to && null === $reason) {
+                continue;
+            }
+
             $status = match (true) {
                 null === $reason => DependencyStatus::Allowed,
                 $baseline->accepts($serviceDependency->source, $serviceDependency->target) => DependencyStatus::Ignored,
@@ -87,7 +90,7 @@ final readonly class ArchitectureAnalyzer
         }
 
         if ($architecture->preventCircularDependencies) {
-            foreach ($this->cycleFinder->find($this->buildModuleGraph($dependencies)) as $cycle) {
+            foreach ($this->cycleFinder->find($this->buildLayerGraph($dependencies)) as $cycle) {
                 $violations[] = Violation::cycle($cycle);
             }
         }
@@ -103,7 +106,7 @@ final readonly class ArchitectureAnalyzer
         return new AnalysisResult($dependencies, $violations);
     }
 
-    private function findViolationReason(ArchitectureDefinition $architecture, ModuleDefinition $from, ModuleDefinition $to, ServiceDependency $dependency): ?string
+    private function findViolationReason(ArchitectureDefinition $architecture, LayerDefinition $from, LayerDefinition $to, ServiceDependency $dependency): ?string
     {
         foreach ($this->rules as $rule) {
             if (null !== $reason = $rule->check($architecture, $from, $to, $dependency)) {
@@ -123,7 +126,7 @@ final readonly class ArchitectureAnalyzer
     {
         $uncovered = [];
         foreach ($serviceClasses as $class) {
-            if (!isset($uncovered[$class]) && $architecture->mustCover($class) && null === $architecture->moduleOf($class)) {
+            if (!isset($uncovered[$class]) && $architecture->mustCover($class) && null === $architecture->layerOf($class)) {
                 $uncovered[$class] = true;
             }
         }
@@ -138,11 +141,11 @@ final readonly class ArchitectureAnalyzer
      *
      * @return array<string, array<string, true>>
      */
-    private function buildModuleGraph(array $dependencies): array
+    private function buildLayerGraph(array $dependencies): array
     {
         $graph = [];
         foreach ($dependencies as $dependency) {
-            if (DependencyStatus::Ignored !== $dependency->status) {
+            if ($dependency->from !== $dependency->to && DependencyStatus::Ignored !== $dependency->status) {
                 $graph[$dependency->from][$dependency->to] = true;
             }
         }

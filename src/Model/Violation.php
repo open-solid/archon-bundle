@@ -34,16 +34,16 @@ final readonly class Violation
     }
 
     /**
-     * @param list<string> $cycle the names of the modules, with the first module again at the end
+     * @param list<string> $cycle the names of the layers, with the first layer again at the end
      */
     public static function cycle(array $cycle): self
     {
-        return new self(ViolationType::Cycle, \sprintf('Circular dependency between modules: %s.', implode(' -> ', $cycle)));
+        return new self(ViolationType::Cycle, \sprintf('Circular dependency between layers: %s.', implode(' -> ', $cycle)));
     }
 
     public static function uncovered(string $class): self
     {
-        return new self(ViolationType::Uncovered, \sprintf('"%s" is in no module. Add its namespace to a module.', $class), $class);
+        return new self(ViolationType::Uncovered, \sprintf('"%s" is in no layer. Add its namespace to a layer.', $class), $class);
     }
 
     public static function staleIgnore(string $source, string $target): self

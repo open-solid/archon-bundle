@@ -2,9 +2,9 @@
 
 declare(strict_types=1);
 
-namespace OpenSolid\ArchonBundle\Tests\Fixtures\Module\Billing\Internal;
+namespace OpenSolid\ArchonBundle\Tests\Fixtures\Shop\Billing\Internal;
 
-use OpenSolid\ArchonBundle\Tests\Fixtures\Module\Ordering\Api\FindOrder;
+use OpenSolid\ArchonBundle\Tests\Fixtures\Shop\Ordering\Api\FindOrder;
 
 final readonly class RefundOrder
 {

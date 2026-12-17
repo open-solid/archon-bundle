@@ -14,16 +14,16 @@ declare(strict_types=1);
 namespace OpenSolid\ArchonBundle\Analysis\Rule;
 
 use OpenSolid\ArchonBundle\Model\ArchitectureDefinition;
-use OpenSolid\ArchonBundle\Model\ModuleDefinition;
+use OpenSolid\ArchonBundle\Model\LayerDefinition;
 use OpenSolid\ArchonBundle\Model\ServiceDependency;
 
 /**
- * A rule for the dependency of a service on a service of another module.
+ * A rule for the dependency of one service on another.
  */
 interface DependencyRuleInterface
 {
     /**
      * @return string|null the reason why the dependency is not permitted, or null when the rule permits it
      */
-    public function check(ArchitectureDefinition $architecture, ModuleDefinition $from, ModuleDefinition $to, ServiceDependency $dependency): ?string;
+    public function check(ArchitectureDefinition $architecture, LayerDefinition $from, LayerDefinition $to, ServiceDependency $dependency): ?string;
 }

@@ -71,12 +71,12 @@ final readonly class ArchitecturePass implements CompilerPassInterface
         $architecture = ArchitectureDefinition::fromArray($config);
         $result = $this->analyzer->analyze(
             $architecture,
-            $architecture->modules ? $this->collector->collect($container, $architecture) : [],
+            $architecture->layers ? $this->collector->collect($container, $architecture) : [],
             $architecture->coveredNamespaces ? $this->classCollector->collect($container) : [],
         );
 
         if ($container->hasDefinition(self::REPORT_SERVICE)) {
-            // A "%" in a module name or in a class is not the start of a parameter.
+            // A "%" in a layer name or in a class is not the start of a parameter.
             $arguments = $container->getParameterBag()->escapeValue(ArchitectureReport::createArguments($mode, $config, $result));
 
             if (\is_array($arguments)) {

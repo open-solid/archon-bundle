@@ -23,8 +23,7 @@ use Symfony\Component\DependencyInjection\ContainerBuilder;
 interface DependencyCollectorInterface
 {
     /**
-     * The analysis uses only the dependencies between two different modules.
-     * A collector can omit all other dependencies, to do less work.
+     * Include same-layer dependencies when the source layer restricts module access.
      *
      * @return iterable<ServiceDependency>
      */

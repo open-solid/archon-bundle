@@ -12,27 +12,27 @@ composer require --dev open-solid/archon-bundle
 
 ## Declare the architecture
 
-Create `config/archon.php` in the application. The file returns a closure that declares the modules.
+Create `config/archon.php` in the application. The file returns a closure that declares the layers.
 
 ```php
 use OpenSolid\ArchonBundle\Config\Architecture;
 
 return static function (Architecture $architecture): void {
     $architecture
-        ->module('Ordering')
-            ->namespace('App\Module\Ordering')
-            ->imports('Billing')
-            ->exports('Api')
-        ->module('Billing')
-            ->namespace('App\Module\Billing')
-            ->exports('Api')
-        ->preventCircularDependencies()
+        ->layer('Domain')
+        ->layer('Application')->canUse('Domain')
+        ->layer('Infrastructure')->canUse('Application', 'Domain')
+        ->layer('Presentation')->canUse('Application')
     ;
 };
 ```
+
+Archon matches each layer name to a namespace segment. For example,
+`App\Store\Application\PlaceOrder` can use `App\Shared\Core\Domain\Money`.
+Injecting an `Infrastructure` service into that application service fails compilation.
 
 ## Learn more
 
 Refer to the [guide](docs/guide.md) for the bundle registration, the rules, the configuration, the baseline, and the debug command.
 
-Refer to the [performance](docs/performance.md) page for the time and the memory that the check adds to the container compilation.
+Refer to the [performance](docs/performance.md) page for details on compilation time and memory use.

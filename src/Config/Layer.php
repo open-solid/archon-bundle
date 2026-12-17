@@ -15,19 +15,15 @@ namespace OpenSolid\ArchonBundle\Config;
 
 use OpenSolid\ArchonBundle\Exception\InvalidArchitectureException;
 
-/**
- * Declares one module: its namespace, its imports and its exports.
- */
-final class Module
+final class Layer
 {
     private ?string $namespace = null;
-    /** @var array<string, bool> module name => transitive */
-    private array $imports = [];
     /** @var array<string, true> */
-    private array $exports = [];
+    private array $allowed = [];
+    private bool $isolated = false;
 
     /**
-     * @internal use Architecture::module()
+     * @internal use Architecture::layer()
      */
     public function __construct(
         private readonly Architecture $architecture,
@@ -36,14 +32,14 @@ final class Module
     }
 
     /**
-     * Sets the root namespace of the module.
+     * Sets the root namespace of the layer.
      */
     public function namespace(string $namespace): static
     {
         $namespace = trim($namespace, '\\');
 
         if ('' === $namespace) {
-            throw new InvalidArchitectureException(\sprintf('The namespace of module "%s" cannot be empty.', $this->name));
+            throw new InvalidArchitectureException(\sprintf('The namespace of layer "%s" cannot be empty.', $this->name));
         }
 
         $this->namespace = $namespace;
@@ -52,52 +48,49 @@ final class Module
     }
 
     /**
-     * Names the modules that this module can use.
+     * Allows direct dependencies by layer name or full layer namespace.
      *
-     * An import gives access to the named modules only. Set $transitive
-     * to true to also get access to the modules that they can use.
-     *
-     * @param string|list<string> $modules
+     * @param string|list<string> ...$layers
      */
-    public function imports(string|array $modules, bool $transitive = false): static
+    public function canUse(string|array ...$layers): static
     {
-        foreach ((array) $modules as $module) {
-            $this->imports[$module] = $transitive;
-        }
-
-        return $this;
-    }
-
-    /**
-     * Names the namespaces or classes that other modules can use.
-     *
-     * Each name is relative to the module namespace.
-     */
-    public function exports(string ...$namespaces): static
-    {
-        foreach ($namespaces as $namespace) {
-            $namespace = trim($namespace, '\\');
-
-            if ('' === $namespace) {
-                throw new InvalidArchitectureException(\sprintf('An export of module "%s" cannot be empty.', $this->name));
+        foreach ($layers as $names) {
+            foreach ((array) $names as $name) {
+                $this->allowed[trim($name, '\\')] = true;
             }
-
-            $this->exports[$namespace] = true;
         }
 
         return $this;
     }
 
     /**
-     * Starts the declaration of the next module.
+     * Limits short layer names and implicit same-layer access to the current module.
      */
-    public function module(string $name): self
+    public function isolated(): static
     {
-        return $this->architecture->module($name);
+        $this->isolated = true;
+
+        return $this;
     }
 
     /**
-     * Rejects dependency cycles between modules.
+     * @internal
+     */
+    public function isIsolated(): bool
+    {
+        return $this->isolated;
+    }
+
+    /**
+     * Starts the declaration of the next layer.
+     */
+    public function layer(string $name): self
+    {
+        return $this->architecture->layer($name);
+    }
+
+    /**
+     * Rejects dependency cycles between layers.
      */
     public function preventCircularDependencies(bool $prevent = true): Architecture
     {
@@ -105,7 +98,7 @@ final class Module
     }
 
     /**
-     * Rejects services that are in no module.
+     * Rejects services that are in no layer.
      *
      * @see Architecture::preventUncoveredServices()
      */
@@ -133,22 +126,12 @@ final class Module
     }
 
     /**
-     * @return array<string, bool> module name => transitive
-     *
-     * @internal
-     */
-    public function getImports(): array
-    {
-        return $this->imports;
-    }
-
-    /**
      * @return list<string>
      *
      * @internal
      */
-    public function getExports(): array
+    public function getAllowedLayers(): array
     {
-        return array_map(strval(...), array_keys($this->exports));
+        return array_map(strval(...), array_keys($this->allowed));
     }
 }

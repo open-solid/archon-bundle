@@ -1,6 +1,6 @@
 # ArchonBundle guide
 
-ArchonBundle checks the boundaries between the modules of a Symfony application. It does the check during the container compilation.
+ArchonBundle checks the boundaries between the layers of a Symfony application. It does the check during the container compilation.
 
 The bundle is a development tool. Use it in the `dev` and `test` environments only. The production container does not need the check, because the tests and the CI pipeline do it first.
 
@@ -27,98 +27,114 @@ use OpenSolid\ArchonBundle\Config\Architecture;
 
 return static function (Architecture $architecture): void {
     $architecture
-        ->module('Ordering')
-            ->namespace('App\Module\Ordering')
-            ->imports('Billing')
-            ->exports('Api')
-        ->module('Billing')
-            ->namespace('App\Module\Billing')
-            ->exports('Api')
+        ->layer('Domain')
+        ->layer('Application')->canUse('Domain')
+        ->layer('Infrastructure')->canUse('Application', 'Domain')
+        ->layer('Presentation')->canUse('Application')
         ->preventCircularDependencies()
+        ->preventUncoveredServices('App\Shared\Core', 'App\Store', 'App\Billing')
     ;
 };
 ```
 
-| Method | Function |
-| --- | --- |
-| `module(name)` | Starts a module. |
-| `namespace(namespace)` | Sets the root namespace of the module. It is mandatory. |
-| `imports(modules, transitive: false)` | Names the modules that this module can use. Give one name or a list of names. Refer to [Transitive imports](#transitive-imports). |
-| `exports(...names)` | Names the namespaces or classes that other modules can use. Each name is relative to the module namespace. |
-| `preventCircularDependencies()` | Rejects dependency cycles between modules. |
-| `preventUncoveredServices(...namespaces)` | Rejects services that are in no module. Refer to [Uncovered services](#uncovered-services). |
-| `ignore(source, target)` | Accepts a known violation. Refer to [Baseline](#baseline). |
-
 ## Rules
 
-- Services in the same module can depend on each other.
-- A module can depend only on the modules that it imports. An import is not transitive by default.
-- A module is internal by default. Other modules can use only its exports.
-- A service is also exported when an alias in an exported namespace points to it. Thus a module can export an interface and keep the implementation internal.
-- Services outside all modules are not checked, unless you use `preventUncoveredServices()`.
+By default, each layer can use services in its own layer. Use `canUse()` to allow direct
+dependencies on other layers. In this example, Presentation can use Application.
+It cannot use Domain directly even though Application can.
 
-## Transitive imports
+### Shared Core
 
-An import gives access to the named modules only. It is not transitive by default.
+The same rules apply to Shared Core, Store and Billing. Archon checks the
+layer of the concrete service behind a Symfony alias.
+
+| Source under `App` | Target under `App` | Result |
+| --- | --- | --- |
+| `Store\Product\Application\Publish` | `Shared\Core\Domain\Money` | Allowed |
+| `Store\Product\Infrastructure\Queue\Handler` | `Shared\Core\Infrastructure\Worker\Job` | Allowed |
+| `Store\Product\Application\Publish` | `Shared\Core\Infrastructure\Worker\Job` | Violation |
+| `Billing\Presentation\Controller` | `Shared\Core\Domain\Money` | Violation |
+
+### Isolate a layer
+
+Use `isolated()` to keep implicit same-layer access and short names in
+`canUse()` local to the source module. To share a layer across modules,
+add its full namespace to the same list.
 
 ```php
 $architecture
-    ->module('Ordering')->namespace('App\Module\Ordering')->imports('Billing')
-    ->module('Billing')->namespace('App\Module\Billing')->imports('Payments')->exports('Api')
-    ->module('Payments')->namespace('App\Module\Payments')->exports('Api')
+    ->layer('Domain')->isolated()
+        ->canUse('App\Shared\Core\Domain')
+    ->layer('Application')->isolated()
+        ->canUse(['Domain', 'App\Shared\Core\Domain'])
+    ->layer('Infrastructure')
+        ->canUse('Application', 'Domain')
 ;
 ```
 
-Here, Ordering can use Billing, but not Payments.
+The module is the namespace before the matched layer segment. For
+`App\Store\Product\Domain\Model\Product`, it is `App\Store\Product`.
+For a layer with an explicit namespace, Archon uses the parent of that namespace.
 
-Set `transitive` to `true` to also get access to the modules that the imported modules can use.
+| Source under `App` | Target under `App` | Result |
+| --- | --- | --- |
+| `Store\Product\Domain\Product` | `Store\Product\Domain\Model\Price` | Allowed |
+| `Store\Product\Domain\Product` | `Shared\Core\Domain\Money` | Allowed |
+| `Store\Product\Domain\Product` | `Billing\Domain\Invoice` | Violation |
+| `Store\Product\Domain\Product` | `Shared\Core\Infrastructure\Worker` | Violation |
+| `Store\Product\Infrastructure\Handler` | `Billing\Domain\Invoice` | Allowed |
+
+An isolated Application service can use its local Domain and the shared
+core Domain. It cannot use Billing's Domain from Store. A full namespace
+matches the exact root of a declared layer, including services nested under
+that root. It grants no access to sibling layers in the shared module.
+
+Infrastructure can use Application, Domain and Infrastructure in any module.
+Isolation applies to the source of a dependency. Services outside all declared
+layers still follow the [coverage rules](#uncovered-services).
+
+### Matching services
+
+By default, `layer('Domain')` matches a complete namespace segment anywhere in
+a service class, including vendor namespaces. It matches `App\Domain\Order`
+and `App\Store\Domain\Order`. It skips `App\DomainEvents\Order` and the class
+`App\Store\Domain`. If multiple segments match, the deepest one wins.
+
+To limit a layer to a particular namespace, declare its root explicitly.
 
 ```php
-->imports('Billing', transitive: true)
-->imports(['Shipping', 'Catalog'], transitive: true)
+$architecture->layer('Presentation')->namespace('App\Http')->canUse('Application');
 ```
 
-With the first line, Ordering can use Billing and Payments. The exports rule still applies: Ordering can use only the exports of Payments.
+An explicit root replaces name matching for that layer. The longest matching
+explicit root takes precedence over any segment match.
 
-The flag of each import controls one level. If Billing imports Payments without the flag, Ordering does not get the imports of Payments.
-
-The `debug:architecture` command shows such an import as `Billing (transitive)`.
+| Method | Effect |
+| --- | --- |
+| `layer(name)` | Declares a layer with a unique name. |
+| `namespace(namespace)` | Sets an explicit root for the current layer. |
+| `canUse(...layers)` | Accepts layer names and full layer namespaces as separate arguments or arrays. Repeated calls combine permissions. |
+| `isolated()` | Requires a full layer namespace in `canUse()` for access to another module. |
+| `preventCircularDependencies()` | Rejects cycles in actual dependencies between layers. |
+| `preventUncoveredServices(...namespaces)` | Requires every service under the given roots to belong to a layer. |
+| `ignore(source, target)` | Accepts a known violation in the baseline. |
 
 ## Uncovered services
 
-By default, the bundle does not check a service that is in no module. Thus a new directory outside all modules gets no checks.
-
-`preventUncoveredServices()` rejects such services. Give one or more namespaces. Each service with a class in these namespaces must be in a module.
-
-```php
-$architecture
-    ->module('Ordering')->namespace('App\Module\Ordering')
-    ->module('Billing')->namespace('App\Module\Billing')
-    ->preventUncoveredServices('App\Module')
-;
-```
-
-Here, a service with the class `App\Module\Shared\Clock` is a violation. To correct it, declare a module for the `App\Module\Shared` namespace.
-
-The check does not include abstract services and synthetic services, such as the kernel.
+Archon skips dependencies when either service belongs to no layer. The coverage
+check above flags `App\Shared\Core\Clock` as uncovered. Move it into a layer
+or declare one for its namespace. Coverage roots only control this extra check.
+They do not limit where layer names match.
 
 ## Violations
 
-The bundle collects all violations and reports them together.
+In enforce mode, a forbidden dependency stops compilation with a message like this.
 
 ```text
-Architecture violations found (2):
-
-  1. "App\Module\Ordering\Application\PlaceOrder" cannot depend on "App\Module\Billing\Internal\PaymentGateway": module "Billing" does not export it.
-  2. Circular dependency between modules: Billing -> Ordering -> Billing.
+"App\Store\Product\Application\Publish" cannot depend on "App\Shared\Core\Infrastructure\Worker\Job": layer "Application" cannot use layer "Infrastructure".
 ```
 
-There are four types of violation:
-
-- A dependency on a module that is not imported, or on a service that is not exported.
-- A circular dependency between modules.
-- A service that is in no module.
-- A baseline entry that is not a violation.
+Archon also reports cycles and uncovered services when enabled, and stale baseline entries.
 
 ## Configuration
 
@@ -195,8 +211,8 @@ The command needs `symfony/console`.
 
 | Command | Result |
 | --- | --- |
-| `debug:architecture` | Shows the mode, the modules, their real dependencies, and the violations. |
-| `debug:architecture Ordering` | Shows the service dependencies of one module, in the two directions. |
+| `debug:architecture` | Shows the mode, the layers, their real dependencies, and the violations. |
+| `debug:architecture Application` | Shows the service dependencies of one layer, in the two directions. |
 | `debug:architecture --baseline` | Prints one `ignore()` call for each violation. |
 
 Each dependency has a status: `allowed`, `ignored`, or `violation`.
@@ -222,10 +238,9 @@ A rule implements `DependencyRuleInterface`. It returns the reason why a depende
 
 ```php
 use OpenSolid\ArchonBundle\Analysis\ArchitectureAnalyzer;
-use OpenSolid\ArchonBundle\Analysis\Rule\ExportRule;
-use OpenSolid\ArchonBundle\Analysis\Rule\ImportRule;
+use OpenSolid\ArchonBundle\Analysis\Rule\LayerRule;
 
-$analyzer = new ArchitectureAnalyzer([new ImportRule(), new ExportRule(), new MyRule()]);
+$analyzer = new ArchitectureAnalyzer([new LayerRule(), new MyRule()]);
 
 $container->addCompilerPass(
     new ArchitecturePass($architecture, Mode::Enforce, analyzer: $analyzer),
@@ -237,7 +252,7 @@ The first rule that does not permit a dependency gives the reason.
 
 ## Performance
 
-The check adds about 73 ms to the compilation of a container with 16,000 services. Refer to the [performance](performance.md) page for more numbers and for the items that change the cost.
+See [performance](performance.md) for what affects compilation time and memory use.
 
 ## Limits
 

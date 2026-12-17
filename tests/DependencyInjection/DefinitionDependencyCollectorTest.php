@@ -6,7 +6,7 @@ namespace OpenSolid\ArchonBundle\Tests\DependencyInjection;
 
 use OpenSolid\ArchonBundle\DependencyInjection\DefinitionDependencyCollector;
 use OpenSolid\ArchonBundle\Model\ArchitectureDefinition;
-use OpenSolid\ArchonBundle\Model\ModuleDefinition;
+use OpenSolid\ArchonBundle\Model\LayerDefinition;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\DependencyInjection\Argument\IteratorArgument;
 use Symfony\Component\DependencyInjection\Argument\ServiceClosureArgument;
@@ -99,7 +99,7 @@ final class DefinitionDependencyCollectorTest extends TestCase
         self::assertSame([['App\Ordering\PlaceOrder', 'App\Billing\Gateway']], $this->collect($container));
     }
 
-    public function testOnlyDependenciesBetweenTwoModulesAreCollected(): void
+    public function testOnlyDependenciesBetweenTwoLayersAreCollected(): void
     {
         $container = $this->container('gateway');
         $container->register('logger', 'Psr\Log\NullLogger')
@@ -139,7 +139,7 @@ final class DefinitionDependencyCollectorTest extends TestCase
     }
 
     /**
-     * Makes a container with one service of the Billing module for each name.
+     * Makes a container with one service of the Billing layer for each name.
      */
     private function container(string ...$names): ContainerBuilder
     {
@@ -154,8 +154,8 @@ final class DefinitionDependencyCollectorTest extends TestCase
     private function architecture(): ArchitectureDefinition
     {
         return new ArchitectureDefinition([
-            new ModuleDefinition('Ordering', 'App\Ordering'),
-            new ModuleDefinition('Billing', 'App\Billing'),
+            new LayerDefinition('Ordering', 'App\Ordering'),
+            new LayerDefinition('Billing', 'App\Billing'),
         ]);
     }
 

@@ -18,10 +18,10 @@ enum ViolationType: string
     /** A dependency that the rules do not permit. */
     case Dependency = 'dependency';
 
-    /** A circular dependency between modules. */
+    /** A circular dependency between layers. */
     case Cycle = 'cycle';
 
-    /** A service that is in no module. */
+    /** A service that is in no layer. */
     case Uncovered = 'uncovered';
 
     /** A baseline entry that is not a violation. */

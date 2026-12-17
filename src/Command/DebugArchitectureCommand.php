@@ -23,7 +23,7 @@ use Symfony\Component\Console\Style\SymfonyStyle;
 /**
  * @phpstan-import-type DependencyData from ArchitectureReport
  */
-#[AsCommand(name: 'debug:architecture', description: 'Show the modules, their dependencies and the architecture violations')]
+#[AsCommand(name: 'debug:architecture', description: 'Show the layers, their dependencies and the architecture violations')]
 final readonly class DebugArchitectureCommand
 {
     public function __construct(
@@ -33,12 +33,12 @@ final readonly class DebugArchitectureCommand
 
     public function __invoke(
         SymfonyStyle $io,
-        #[Argument(description: 'The name of a module, to show its dependencies')]
-        ?string $module = null,
+        #[Argument(description: 'The name of a layer, to show its dependencies')]
+        ?string $layer = null,
         #[Option(description: 'Print the "->ignore()" calls that accept the current violations')]
         bool $baseline = false,
     ): int {
-        if (!$this->report->modules) {
+        if (!$this->report->layers) {
             $io->warning('No architecture is declared. Create the "config/archon.php" file.');
 
             return 0;
@@ -48,65 +48,65 @@ final readonly class DebugArchitectureCommand
             return $this->showBaseline($io);
         }
 
-        if (null !== $module) {
-            return $this->showModule($io, $module);
+        if (null !== $layer) {
+            return $this->showLayer($io, $layer);
         }
 
         $io->title('Architecture');
         $io->definitionList(
             ['Mode' => $this->report->mode->value],
             ['Circular dependencies' => $this->report->preventCircularDependencies ? 'not permitted' : 'permitted'],
-            ['Services in no module' => $this->report->coveredNamespaces ? 'not permitted in '.implode(', ', $this->report->coveredNamespaces) : 'permitted'],
+            ['Services in no layer' => $this->report->coveredNamespaces ? 'not permitted in '.implode(', ', $this->report->coveredNamespaces) : 'permitted'],
         );
 
         $rows = [];
-        foreach ($this->report->modules as $name => $config) {
+        foreach ($this->report->layers as $name => $config) {
             $rows[] = [
                 $name,
-                $config['namespace'],
-                $this->imports($config['imports']),
-                $this->list($config['exports']),
-                $this->list($this->report->getModuleDependencies($name)),
+                $config['namespace'] ?? '*\\'.$name,
+                $this->list($config['can_use']),
+                $this->list($this->report->getLayerDependencies($name)),
+                $config['isolated'] ? 'yes' : 'no',
             ];
         }
-        $io->table(['Module', 'Namespace', 'Imports', 'Exports', 'Depends on'], $rows);
+        $io->table(['Layer', 'Namespace', 'Can use', 'Depends on', 'Isolated'], $rows);
 
         $this->showViolations($io);
 
         return 0;
     }
 
-    private function showModule(SymfonyStyle $io, string $module): int
+    private function showLayer(SymfonyStyle $io, string $layer): int
     {
-        $config = $this->report->modules[$module] ?? null;
+        $config = $this->report->layers[$layer] ?? null;
 
         if (null === $config) {
-            $io->error(\sprintf('Module "%s" is not declared. The declared modules are: %s.', $module, implode(', ', array_keys($this->report->modules))));
+            $io->error(\sprintf('Layer "%s" is not declared. The declared layers are: %s.', $layer, implode(', ', array_keys($this->report->layers))));
 
             return 1;
         }
 
-        $io->title(\sprintf('Module "%s"', $module));
+        $io->title(\sprintf('Layer "%s"', $layer));
         $io->definitionList(
-            ['Namespace' => $config['namespace']],
-            ['Imports' => $this->imports($config['imports'])],
-            ['Exports' => $this->list($config['exports'])],
+            ['Namespace' => $config['namespace'] ?? '*\\'.$layer],
+            ['Can use' => $this->list($config['can_use'])],
+            ['Isolated' => $config['isolated'] ? 'yes' : 'no'],
         );
 
-        $io->section('Dependencies on other modules');
-        $this->showDependencies($io, $this->report->getDependenciesFrom($module), 'to');
+        $io->section('Outgoing dependencies');
+        $this->showDependencies($io, $this->report->getDependenciesFrom($layer), 'to');
 
-        $io->section('Dependencies of other modules on this module');
-        $this->showDependencies($io, $this->report->getDependenciesTo($module), 'from');
+        $io->section('Incoming dependencies');
+        $this->showDependencies($io, $this->report->getDependenciesTo($layer), 'from');
 
         return 0;
     }
 
     /**
      * @param list<DependencyData> $dependencies
-     * @param 'from'|'to'          $moduleKey
+     * @param 'from'|'to'          $layerKey
      */
-    private function showDependencies(SymfonyStyle $io, array $dependencies, string $moduleKey): void
+    private function showDependencies(SymfonyStyle $io, array $dependencies, string $layerKey): void
     {
         if (!$dependencies) {
             $io->text('None.');
@@ -117,9 +117,9 @@ final readonly class DebugArchitectureCommand
 
         $rows = [];
         foreach ($dependencies as $dependency) {
-            $rows[] = [$dependency[$moduleKey], $dependency['source'], $dependency['target'], $dependency['status']];
+            $rows[] = [$dependency[$layerKey], $dependency['source'], $dependency['target'], $dependency['status']];
         }
-        $io->table(['Module', 'Service', 'Depends on', 'Status'], $rows);
+        $io->table(['Layer', 'Service', 'Depends on', 'Status'], $rows);
     }
 
     private function showViolations(SymfonyStyle $io): void
@@ -162,19 +162,6 @@ final readonly class DebugArchitectureCommand
         }
 
         return 0;
-    }
-
-    /**
-     * @param array<string, bool> $imports
-     */
-    private function imports(array $imports): string
-    {
-        $items = [];
-        foreach ($imports as $module => $transitive) {
-            $items[] = $transitive ? $module.' (transitive)' : (string) $module;
-        }
-
-        return $this->list($items);
     }
 
     /**
