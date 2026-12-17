@@ -18,6 +18,7 @@ use OpenSolid\ArchonBundle\Model\LayerDefinition;
 use OpenSolid\ArchonBundle\Model\ServiceDependency;
 use Symfony\Component\DependencyInjection\Alias;
 use Symfony\Component\DependencyInjection\Argument\ArgumentInterface;
+use Symfony\Component\DependencyInjection\Argument\LazyProxyArgument;
 use Symfony\Component\DependencyInjection\Argument\ServiceClosureArgument;
 use Symfony\Component\DependencyInjection\Attribute\Autowire;
 use Symfony\Component\DependencyInjection\ContainerBuilder;
@@ -153,7 +154,7 @@ final readonly class DefinitionDependencyCollector implements DependencyCollecto
         if (null !== $constructor) {
             foreach ($definition->getArguments() as $key => $value) {
                 if (null !== $id = self::injectedId($value)) {
-                    yield [$constructor[0], $constructor[1], $key, $id, $value instanceof Reference];
+                    yield [$constructor[0], $constructor[1], $key, $id, !$value instanceof ServiceClosureArgument];
                 }
             }
         }
@@ -165,7 +166,7 @@ final readonly class DefinitionDependencyCollector implements DependencyCollecto
 
             foreach ($arguments as $key => $value) {
                 if (null !== $id = self::injectedId($value)) {
-                    yield [$source, $method, $key, $id, $value instanceof Reference];
+                    yield [$source, $method, $key, $id, !$value instanceof ServiceClosureArgument];
                 }
             }
         }
@@ -178,11 +179,12 @@ final readonly class DefinitionDependencyCollector implements DependencyCollecto
     }
 
     /**
-     * @return ?string the id of a reference, or of the one reference of a service closure
+     * @return ?string the id of a reference, or of the reference of a service closure or of a lazy argument
      */
     private static function injectedId(mixed $value): ?string
     {
-        if ($value instanceof ServiceClosureArgument) {
+        // Symfony 8.2 keeps a lazy argument as a LazyProxyArgument. Its first value is the service.
+        if ($value instanceof ServiceClosureArgument || $value instanceof LazyProxyArgument) {
             $value = $value->getValues()[0] ?? null;
         }
 
