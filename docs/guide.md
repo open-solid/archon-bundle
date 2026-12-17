@@ -45,8 +45,7 @@ It cannot use Domain directly even though Application can.
 
 ### Shared Core
 
-The same rules apply to Shared Core, Store and Billing. Archon checks the
-layer of the concrete service behind a Symfony alias.
+The same rules apply to Shared Core, Store and Billing.
 
 | Source under `App` | Target under `App` | Result |
 | --- | --- | --- |
@@ -54,6 +53,39 @@ layer of the concrete service behind a Symfony alias.
 | `Store\Product\Infrastructure\Queue\Handler` | `Shared\Core\Infrastructure\Worker\Job` | Allowed |
 | `Store\Product\Application\Publish` | `Shared\Core\Infrastructure\Worker\Job` | Violation |
 | `Billing\Presentation\Controller` | `Shared\Core\Domain\Money` | Violation |
+
+### Interfaces and aliases
+
+When a service gets another service through a Symfony alias, and the id of the
+alias is a class or an interface in a layer, the dependency is on that type.
+Archon does not use the class of the service behind the alias. Thus the
+Application layer can use a repository interface of the Domain layer, although
+its implementation is in the Infrastructure layer:
+
+```php
+namespace App\Store\Order\Application\Place;
+
+use App\Store\Order\Domain\Repository\OrderRepository;
+
+final readonly class PlaceOrderHandler
+{
+    // The container has the alias OrderRepository => DoctrineOrderRepository.
+    public function __construct(private OrderRepository $orders) {}
+}
+```
+
+| Parameter type of `PlaceOrderHandler` | Target of the dependency | Result |
+| --- | --- | --- |
+| `Domain\Repository\OrderRepository` | The interface, in Domain | Allowed |
+| `Infrastructure\Persistence\DoctrineOrderRepository` | The class, in Infrastructure | Violation |
+
+The same applies to an alias of named autowiring, such as `OrderRepository $orders`.
+The rules of the layer of the interface apply, so an alias does not bypass a rule.
+
+Archon uses the class of the service in the other cases: the alias id is not a
+type in a layer (for example `billing.gateway.default`), the parameter has no
+type or a union type, or the service comes through a factory argument, an
+iterator, a locator or an inline service.
 
 ### Isolate a layer
 

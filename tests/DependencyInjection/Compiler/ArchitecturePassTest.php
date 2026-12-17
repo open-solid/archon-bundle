@@ -98,14 +98,74 @@ final class ArchitecturePassTest extends TestCase
         ], $this->violations($architecture, PaymentGateway::class, ChargePayment::class, PlaceOrder::class));
     }
 
-    public function testAliasDoesNotBypassLayerRule(): void
+    public function testDependencyOnAliasOfInterfaceIsADependencyOnTheInterface(): void
     {
         $container = new ContainerBuilder();
         $container->setAlias(PaymentGatewayInterface::class, PaymentGateway::class);
 
-        $this->expectException(ArchitectureViolationException::class);
-        $this->expectExceptionMessageIsOrContains('layer "Application" cannot use layer "Internal"');
+        // The interface is in the Api layer, and its implementation is in the Internal layer.
         $this->doCompile($container, $this->architecture(), [PaymentGateway::class, PlaceOrderWithContract::class]);
+
+        self::assertInstanceOf(PlaceOrderWithContract::class, $container->get(PlaceOrderWithContract::class));
+    }
+
+    public function testDependencyOnAliasOfNamedAutowiringIsADependencyOnTheInterface(): void
+    {
+        $container = new ContainerBuilder();
+        $container->setAlias(PaymentGatewayInterface::class.' $gateway', PaymentGateway::class);
+
+        $this->doCompile($container, $this->architecture(), [PaymentGateway::class, PlaceOrderWithContract::class]);
+
+        self::assertInstanceOf(PlaceOrderWithContract::class, $container->get(PlaceOrderWithContract::class));
+    }
+
+    public function testAliasDoesNotBypassLayerRule(): void
+    {
+        $container = new ContainerBuilder();
+        $container->setAlias(PaymentGatewayInterface::class, PaymentGateway::class);
+        $architecture = new Architecture();
+        $architecture->layer('Application')->canUse('Internal')->layer('Api')->layer('Internal');
+
+        try {
+            $this->doCompile($container, $architecture, [PaymentGateway::class, PlaceOrderWithContract::class]);
+            self::fail('The container compiled, but an architecture violation was expected.');
+        } catch (ArchitectureViolationException $e) {
+            self::assertSame([
+                \sprintf('"%s" cannot depend on "%s": layer "Application" cannot use layer "Api".', PlaceOrderWithContract::class, PaymentGatewayInterface::class),
+            ], $e->getViolations());
+        }
+    }
+
+    public function testDependencyOnTheClassBehindAnAliasIsAViolation(): void
+    {
+        $container = new ContainerBuilder();
+        $container->setAlias(PaymentGatewayInterface::class, PaymentGateway::class);
+
+        try {
+            $this->doCompile($container, $this->architecture(), [PaymentGateway::class, PlaceOrderWithContract::class, PlaceOrderWithInternal::class]);
+            self::fail('The container compiled, but an architecture violation was expected.');
+        } catch (ArchitectureViolationException $e) {
+            self::assertSame([
+                \sprintf('"%s" cannot depend on "%s": layer "Application" cannot use layer "Internal".', PlaceOrderWithInternal::class, PaymentGateway::class),
+            ], $e->getViolations());
+        }
+    }
+
+    public function testDependencyOnAliasThatIsNotATypeIsADependencyOnTheService(): void
+    {
+        $container = new ContainerBuilder();
+        $container->setAlias('billing.gateway.default', PaymentGateway::class);
+        $container->register(PlaceOrderWithContract::class)->setPublic(true)
+            ->addArgument(new Reference('billing.gateway.default'));
+
+        try {
+            $this->doCompile($container, $this->architecture(), [PaymentGateway::class]);
+            self::fail('The container compiled, but an architecture violation was expected.');
+        } catch (ArchitectureViolationException $e) {
+            self::assertSame([
+                \sprintf('"%s" cannot depend on "%s": layer "Application" cannot use layer "Internal".', PlaceOrderWithContract::class, PaymentGateway::class),
+            ], $e->getViolations());
+        }
     }
 
     public function testAllViolationsAreReported(): void
