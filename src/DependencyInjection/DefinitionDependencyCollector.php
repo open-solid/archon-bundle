@@ -153,7 +153,7 @@ final readonly class DefinitionDependencyCollector implements DependencyCollecto
 
         if (null !== $constructor) {
             foreach ($definition->getArguments() as $key => $value) {
-                if (null !== $id = self::injectedId($value)) {
+                foreach (self::injectedIds($value) as $id) {
                     yield [$constructor[0], $constructor[1], $key, $id, !$value instanceof ServiceClosureArgument];
                 }
             }
@@ -165,7 +165,7 @@ final readonly class DefinitionDependencyCollector implements DependencyCollecto
             }
 
             foreach ($arguments as $key => $value) {
-                if (null !== $id = self::injectedId($value)) {
+                foreach (self::injectedIds($value) as $id) {
                     yield [$source, $method, $key, $id, !$value instanceof ServiceClosureArgument];
                 }
             }
@@ -179,16 +179,29 @@ final readonly class DefinitionDependencyCollector implements DependencyCollecto
     }
 
     /**
-     * @return ?string the id of a reference, or of the reference of a service closure or of a lazy argument
+     * Symfony 8.2 keeps a lazy argument as a LazyProxyArgument. Its values are
+     * the service and, after Symfony resolves it, the proxy of the service.
+     *
+     * @return list<string> the id of a reference, or the ids of the references of a service closure or of a lazy argument
      */
-    private static function injectedId(mixed $value): ?string
+    private static function injectedIds(mixed $value): array
     {
-        // Symfony 8.2 keeps a lazy argument as a LazyProxyArgument. Its first value is the service.
-        if ($value instanceof ServiceClosureArgument || $value instanceof LazyProxyArgument) {
-            $value = $value->getValues()[0] ?? null;
+        if ($value instanceof Reference) {
+            return [(string) $value];
         }
 
-        return $value instanceof Reference ? (string) $value : null;
+        if (!$value instanceof ServiceClosureArgument && !$value instanceof LazyProxyArgument) {
+            return [];
+        }
+
+        $ids = [];
+        foreach ($value->getValues() as $reference) {
+            if ($reference instanceof Reference) {
+                $ids[] = (string) $reference;
+            }
+        }
+
+        return $ids;
     }
 
     /**
@@ -262,8 +275,8 @@ final readonly class DefinitionDependencyCollector implements DependencyCollecto
                 continue;
             }
 
-            if (null !== $id = self::injectedId($value)) {
-                return $id;
+            if ($ids = self::injectedIds($value)) {
+                return $ids[0];
             }
         }
 
