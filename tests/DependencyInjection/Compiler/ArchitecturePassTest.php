@@ -11,28 +11,59 @@ use OpenSolid\ArchonBundle\Exception\ArchitectureViolationException;
 use OpenSolid\ArchonBundle\Model\DependencyStatus;
 use OpenSolid\ArchonBundle\Model\ViolationType;
 use OpenSolid\ArchonBundle\Report\ArchitectureReport;
-use OpenSolid\ArchonBundle\Tests\Fixtures\Module\Billing\Api\ChargePayment;
-use OpenSolid\ArchonBundle\Tests\Fixtures\Module\Billing\Api\PaymentGatewayInterface;
-use OpenSolid\ArchonBundle\Tests\Fixtures\Module\Billing\Internal\PaymentGateway;
-use OpenSolid\ArchonBundle\Tests\Fixtures\Module\Billing\Internal\RefundOrder;
-use OpenSolid\ArchonBundle\Tests\Fixtures\Module\Ledger\Api\Journal;
-use OpenSolid\ArchonBundle\Tests\Fixtures\Module\Ordering\Api\FindOrder;
-use OpenSolid\ArchonBundle\Tests\Fixtures\Module\Ordering\Application\PlaceOrder;
-use OpenSolid\ArchonBundle\Tests\Fixtures\Module\Ordering\Application\PlaceOrderWithContract;
-use OpenSolid\ArchonBundle\Tests\Fixtures\Module\Ordering\Application\PlaceOrderWithInternal;
-use OpenSolid\ArchonBundle\Tests\Fixtures\Module\Ordering\Application\PlaceOrderWithLedger;
-use OpenSolid\ArchonBundle\Tests\Fixtures\Module\Ordering\Application\PlaceOrderWithPayments;
-use OpenSolid\ArchonBundle\Tests\Fixtures\Module\Payments\Api\CardCharger;
-use OpenSolid\ArchonBundle\Tests\Fixtures\Module\Shared\Clock;
+use OpenSolid\ArchonBundle\Tests\Fixtures\Shop\Billing\Api\ChargePayment;
+use OpenSolid\ArchonBundle\Tests\Fixtures\Shop\Billing\Api\PaymentGatewayInterface;
+use OpenSolid\ArchonBundle\Tests\Fixtures\Shop\Billing\Internal\PaymentGateway;
+use OpenSolid\ArchonBundle\Tests\Fixtures\Shop\Billing\Internal\RefundOrder;
+use OpenSolid\ArchonBundle\Tests\Fixtures\Shop\Ledger\Api\Journal;
+use OpenSolid\ArchonBundle\Tests\Fixtures\Shop\Ordering\Api\FindOrder;
+use OpenSolid\ArchonBundle\Tests\Fixtures\Shop\Ordering\Application\PlaceOrder;
+use OpenSolid\ArchonBundle\Tests\Fixtures\Shop\Ordering\Application\PlaceOrderWithContract;
+use OpenSolid\ArchonBundle\Tests\Fixtures\Shop\Ordering\Application\PlaceOrderWithInternal;
+use OpenSolid\ArchonBundle\Tests\Fixtures\Shop\Ordering\Application\PlaceOrderWithLedger;
+use OpenSolid\ArchonBundle\Tests\Fixtures\Shop\Ordering\Application\PlaceOrderWithPayments;
+use OpenSolid\ArchonBundle\Tests\Fixtures\Shop\Payments\Api\CardCharger;
+use OpenSolid\ArchonBundle\Tests\Fixtures\Shop\Shared\Clock;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\DependencyInjection\Compiler\PassConfig;
 use Symfony\Component\DependencyInjection\ContainerBuilder;
+use Symfony\Component\DependencyInjection\Reference;
 
 final class ArchitecturePassTest extends TestCase
 {
-    private const NS = 'OpenSolid\ArchonBundle\Tests\Fixtures\Module';
+    private const NS = 'OpenSolid\ArchonBundle\Tests\Fixtures\Shop';
 
-    public function testDependencyOnExportedServiceIsValid(): void
+    public function testSameLayerModuleViolationsInReport(): void
+    {
+        $source = 'App\Store\Product\Domain\Product';
+        $target = 'App\Billing\Domain\Invoice';
+        $legacy = 'App\Legacy\Domain\Price';
+        $architecture = new Architecture();
+        $architecture->layer('Domain')->isolated()->canUse('App\Shared\Core\Domain')
+            ->preventCircularDependencies()
+            ->ignore($source, $legacy);
+
+        $container = new ContainerBuilder();
+        $container->register(ArchitecturePass::REPORT_SERVICE, ArchitectureReport::class)->setPublic(true);
+        $container->register('invoice', $target);
+        $container->register('price', $legacy);
+        $container->register('money', 'App\Shared\Core\Domain\Money');
+        $container->register('product', $source)->setPublic(true)
+            ->addArgument(new Reference('invoice'))
+            ->addArgument(new Reference('price'))
+            ->addArgument(new Reference('money'));
+
+        $this->doCompile($container, $architecture, [], Mode::Report);
+        $report = $container->get(ArchitecturePass::REPORT_SERVICE);
+        self::assertInstanceOf(ArchitectureReport::class, $report);
+        self::assertSame([$target], array_column($report->violations, 'target'));
+        self::assertStringContainsString('App\Billing', $report->violations[0]['message']);
+        self::assertSame([$legacy], array_column($report->getIgnoredDependencies(), 'target'));
+        self::assertSame([], $report->getLayerDependencies('Domain'));
+        self::assertSame([$target, $legacy], array_column($report->getDependenciesFrom('Domain'), 'target'));
+    }
+
+    public function testAllowedLayerDependency(): void
     {
         $container = $this->compile($this->architecture(), PaymentGateway::class, ChargePayment::class, PlaceOrder::class);
 
@@ -44,44 +75,37 @@ final class ArchitecturePassTest extends TestCase
         $violations = $this->violations($this->architecture(), PaymentGateway::class, PlaceOrderWithInternal::class);
 
         self::assertSame([
-            \sprintf('"%s" cannot depend on "%s": module "Billing" does not export it.', PlaceOrderWithInternal::class, PaymentGateway::class),
+            \sprintf('"%s" cannot depend on "%s": layer "Application" cannot use layer "Internal".', PlaceOrderWithInternal::class, PaymentGateway::class),
         ], $violations);
     }
 
-    public function testDependencyOnModuleThatIsNotImportedIsAViolation(): void
+    public function testForbiddenLayerDependency(): void
     {
         $violations = $this->violations($this->architecture(), FindOrder::class, RefundOrder::class);
 
         self::assertSame([
-            \sprintf('"%s" cannot depend on "%s": module "Billing" does not import module "Ordering".', RefundOrder::class, FindOrder::class),
+            \sprintf('"%s" cannot depend on "%s": layer "Internal" cannot use layer "Api".', RefundOrder::class, FindOrder::class),
         ], $violations);
     }
 
-    public function testModuleIsInternalByDefault(): void
+    public function testNoAccessByDefault(): void
     {
         $architecture = new Architecture();
-        $architecture
-            ->module('Ordering')->namespace(self::NS.'\Ordering')->imports('Billing')
-            ->module('Billing')->namespace(self::NS.'\Billing');
-
-        $violations = $this->violations($architecture, PaymentGateway::class, ChargePayment::class, PlaceOrder::class);
+        $architecture->layer('Application')->layer('Api');
 
         self::assertSame([
-            \sprintf('"%s" cannot depend on "%s": module "Billing" does not export it.', PlaceOrder::class, ChargePayment::class),
-        ], $violations);
+            \sprintf('"%s" cannot depend on "%s": layer "Application" cannot use layer "Api".', PlaceOrder::class, ChargePayment::class),
+        ], $this->violations($architecture, PaymentGateway::class, ChargePayment::class, PlaceOrder::class));
     }
 
-    public function testInternalServiceBehindExportedAliasIsValid(): void
+    public function testAliasDoesNotBypassLayerRule(): void
     {
         $container = new ContainerBuilder();
         $container->setAlias(PaymentGatewayInterface::class, PaymentGateway::class);
 
+        $this->expectException(ArchitectureViolationException::class);
+        $this->expectExceptionMessageIsOrContains('layer "Application" cannot use layer "Internal"');
         $this->doCompile($container, $this->architecture(), [PaymentGateway::class, PlaceOrderWithContract::class]);
-
-        $service = $container->get(PlaceOrderWithContract::class);
-
-        self::assertInstanceOf(PlaceOrderWithContract::class, $service);
-        self::assertInstanceOf(PaymentGateway::class, $service->gateway);
     }
 
     public function testAllViolationsAreReported(): void
@@ -97,9 +121,9 @@ final class ArchitecturePassTest extends TestCase
         );
 
         self::assertSame([
-            \sprintf('"%s" cannot depend on "%s": module "Billing" does not export it.', PlaceOrderWithInternal::class, PaymentGateway::class),
-            \sprintf('"%s" cannot depend on "%s": module "Billing" does not import module "Ordering".', RefundOrder::class, FindOrder::class),
-            'Circular dependency between modules: Billing -> Ordering -> Billing.',
+            \sprintf('"%s" cannot depend on "%s": layer "Application" cannot use layer "Internal".', PlaceOrderWithInternal::class, PaymentGateway::class),
+            \sprintf('"%s" cannot depend on "%s": layer "Internal" cannot use layer "Api".', RefundOrder::class, FindOrder::class),
+            'Circular dependency between layers: Api -> Internal -> Api.',
         ], $violations);
     }
 
@@ -109,7 +133,7 @@ final class ArchitecturePassTest extends TestCase
 
         $violations = $this->violations($architecture, PaymentGateway::class, ChargePayment::class, FindOrder::class, PlaceOrder::class, RefundOrder::class);
 
-        self::assertSame(['Circular dependency between modules: Billing -> Ordering -> Billing.'], $violations);
+        self::assertSame(['Circular dependency between layers: Api -> Internal -> Api.'], $violations);
     }
 
     public function testCircularDependencyIsValidByDefault(): void
@@ -119,58 +143,16 @@ final class ArchitecturePassTest extends TestCase
         self::assertInstanceOf(RefundOrder::class, $container->get(RefundOrder::class));
     }
 
-    public function testTransitiveImportGivesAccessToTheModulesOfTheImport(): void
-    {
-        $container = $this->compile($this->chainArchitecture(true, true, true), CardCharger::class, Journal::class, PlaceOrderWithPayments::class, PlaceOrderWithLedger::class);
-
-        self::assertInstanceOf(PlaceOrderWithLedger::class, $container->get(PlaceOrderWithLedger::class));
-    }
-
-    public function testImportIsNotTransitiveByDefault(): void
-    {
-        $violations = $this->violations($this->chainArchitecture(), CardCharger::class, Journal::class, PlaceOrderWithPayments::class, PlaceOrderWithLedger::class);
-
-        self::assertSame([
-            \sprintf('"%s" cannot depend on "%s": module "Ordering" does not import module "Payments".', PlaceOrderWithPayments::class, CardCharger::class),
-            \sprintf('"%s" cannot depend on "%s": module "Ordering" does not import module "Ledger".', PlaceOrderWithLedger::class, Journal::class),
-        ], $violations);
-    }
-
-    public function testTransitiveImportStopsAtAnImportThatIsNotTransitive(): void
-    {
-        $violations = $this->violations($this->chainArchitecture(true, false, true), CardCharger::class, Journal::class, PlaceOrderWithPayments::class, PlaceOrderWithLedger::class);
-
-        self::assertSame([
-            \sprintf('"%s" cannot depend on "%s": module "Ordering" does not import module "Ledger".', PlaceOrderWithLedger::class, Journal::class),
-        ], $violations);
-    }
-
-    public function testTransitiveImportDoesNotGiveAccessToInternalServices(): void
+    public function testAccessIsNotTransitive(): void
     {
         $architecture = new Architecture();
-        $architecture
-            ->module('Ordering')->namespace(self::NS.'\Ordering')->imports('Billing', transitive: true)
-            ->module('Billing')->namespace(self::NS.'\Billing')->imports('Payments')
-            ->module('Payments')->namespace(self::NS.'\Payments');
-
-        $violations = $this->violations($architecture, CardCharger::class, PlaceOrderWithPayments::class);
+        $architecture->layer('Application')->canUse('Payments')
+            ->layer('Payments')->canUse('Ledger')
+            ->layer('Ledger');
 
         self::assertSame([
-            \sprintf('"%s" cannot depend on "%s": module "Payments" does not export it.', PlaceOrderWithPayments::class, CardCharger::class),
-        ], $violations);
-    }
-
-    public function testTransitiveImportsWithACycleAreResolved(): void
-    {
-        $architecture = new Architecture();
-        $architecture
-            ->module('Ordering')->namespace(self::NS.'\Ordering')->imports('Billing', transitive: true)
-            ->module('Billing')->namespace(self::NS.'\Billing')->imports(['Ordering', 'Payments'], transitive: true)
-            ->module('Payments')->namespace(self::NS.'\Payments')->exports('Api');
-
-        $container = $this->compile($architecture, CardCharger::class, PlaceOrderWithPayments::class);
-
-        self::assertInstanceOf(PlaceOrderWithPayments::class, $container->get(PlaceOrderWithPayments::class));
+            \sprintf('"%s" cannot depend on "%s": layer "Application" cannot use layer "Ledger".', PlaceOrderWithLedger::class, Journal::class),
+        ], $this->violations($architecture, CardCharger::class, Journal::class, PlaceOrderWithPayments::class, PlaceOrderWithLedger::class));
     }
 
     public function testIgnoredDependencyIsNotAViolation(): void
@@ -218,22 +200,22 @@ final class ArchitecturePassTest extends TestCase
         self::assertInstanceOf(ArchitectureReport::class, $report);
         self::assertSame(Mode::Report, $report->mode);
         self::assertTrue($report->preventCircularDependencies);
-        self::assertSame(['Ordering', 'Billing'], array_keys($report->modules));
-        self::assertSame(['Billing'], $report->getModuleDependencies('Ordering'));
-        self::assertSame(['Ordering'], $report->getModuleDependencies('Billing'));
+        self::assertSame(['Application', 'Api', 'Internal'], array_keys($report->layers));
+        self::assertSame(['Api', 'Internal'], $report->getLayerDependencies('Application'));
+        self::assertSame(['Internal'], $report->getLayerDependencies('Api'));
         self::assertSame([
             [
                 'type' => ViolationType::Dependency->value,
-                'message' => \sprintf('"%s" cannot depend on "%s": module "Billing" does not export it.', PlaceOrderWithInternal::class, PaymentGateway::class),
+                'message' => \sprintf('"%s" cannot depend on "%s": layer "Application" cannot use layer "Internal".', PlaceOrderWithInternal::class, PaymentGateway::class),
                 'source' => PlaceOrderWithInternal::class,
                 'target' => PaymentGateway::class,
             ],
         ], $report->violations);
         self::assertSame([
-            ['from' => 'Billing', 'to' => 'Ordering', 'source' => RefundOrder::class, 'target' => FindOrder::class, 'status' => DependencyStatus::Ignored->value],
+            ['from' => 'Internal', 'to' => 'Api', 'source' => RefundOrder::class, 'target' => FindOrder::class, 'status' => DependencyStatus::Ignored->value],
         ], $report->getIgnoredDependencies());
-        self::assertCount(2, $report->getDependenciesFrom('Ordering'));
-        self::assertCount(2, $report->getDependenciesTo('Billing'));
+        self::assertCount(2, $report->getDependenciesFrom('Application'));
+        self::assertCount(2, $report->getDependenciesTo('Internal'));
         self::assertStringContainsString('Architecture violation: ', implode("\n", array_filter($container->getCompiler()->getLog(), \is_string(...))));
     }
 
@@ -243,17 +225,17 @@ final class ArchitecturePassTest extends TestCase
         $container->register(ArchitecturePass::REPORT_SERVICE, ArchitectureReport::class)->setPublic(true);
         $architecture = new Architecture();
         $architecture
-            ->module('50% Ordering')->namespace(self::NS.'\Ordering')->imports('100% Billing')
-            ->module('100% Billing')->namespace(self::NS.'\Billing');
+            ->layer('50% Ordering')->namespace(self::NS.'\Ordering')
+            ->layer('100% Billing')->namespace(self::NS.'\Billing');
 
         $this->doCompile($container, $architecture, [PaymentGateway::class, PlaceOrderWithInternal::class], Mode::Report);
 
         $report = $container->get(ArchitecturePass::REPORT_SERVICE);
 
         self::assertInstanceOf(ArchitectureReport::class, $report);
-        self::assertSame(['50% Ordering', '100% Billing'], array_keys($report->modules));
-        self::assertSame(['100% Billing'], $report->getModuleDependencies('50% Ordering'));
-        self::assertSame(\sprintf('"%s" cannot depend on "%s": module "100%% Billing" does not export it.', PlaceOrderWithInternal::class, PaymentGateway::class), $report->violations[0]['message']);
+        self::assertSame(['50% Ordering', '100% Billing'], array_keys($report->layers));
+        self::assertSame(['100% Billing'], $report->getLayerDependencies('50% Ordering'));
+        self::assertSame(\sprintf('"%s" cannot depend on "%s": layer "50%% Ordering" cannot use layer "100%% Billing".', PlaceOrderWithInternal::class, PaymentGateway::class), $report->violations[0]['message']);
     }
 
     public function testReportArgumentsAreTwoStringsForAllDependenciesAndViolations(): void
@@ -282,10 +264,10 @@ final class ArchitecturePassTest extends TestCase
         $this->doCompile(new ContainerBuilder(), $this->architecture(), [PaymentGateway::class, PlaceOrderWithInternal::class], null);
     }
 
-    public function testServicesOutsideModulesAreIgnored(): void
+    public function testServicesOutsideLayersAreIgnored(): void
     {
         $architecture = new Architecture();
-        $architecture->module('Billing')->namespace(self::NS.'\Billing');
+        $architecture->layer('Billing')->namespace(self::NS.'\Billing');
 
         $container = $this->compile($architecture, PaymentGateway::class, ChargePayment::class, PlaceOrderWithInternal::class);
 
@@ -299,7 +281,7 @@ final class ArchitecturePassTest extends TestCase
         $violations = $this->violations($architecture, PaymentGateway::class, ChargePayment::class, PlaceOrder::class, Clock::class);
 
         self::assertSame([
-            \sprintf('"%s" is in no module. Add its namespace to a module.', Clock::class),
+            \sprintf('"%s" is in no layer. Add its namespace to a layer.', Clock::class),
         ], $violations);
     }
 
@@ -331,50 +313,18 @@ final class ArchitecturePassTest extends TestCase
         $architecture = new Architecture();
 
         return $architecture
-            ->module('Ordering')
-                ->namespace(self::NS.'\Ordering')
-                ->imports('Billing')
-                ->exports('Api')
-            ->module('Billing')
-                ->namespace(self::NS.'\Billing')
-                ->exports('Api')
+            ->layer('Application')->canUse('Api')
+            ->layer('Api')->canUse('Internal')
+            ->layer('Internal')
             ->preventCircularDependencies()
         ;
     }
 
-    /**
-     * Ordering imports Billing, Billing imports Payments, Payments imports Ledger.
-     * Each argument is the "transitive" flag of one import.
-     */
-    private function chainArchitecture(?bool $ordering = null, ?bool $billing = null, ?bool $payments = null): Architecture
-    {
-        $architecture = new Architecture();
-        $architecture
-            ->module('Ordering')->namespace(self::NS.'\Ordering')->imports('Billing', ...$this->flag($ordering))
-            ->module('Billing')->namespace(self::NS.'\Billing')->imports('Payments', ...$this->flag($billing))->exports('Api')
-            ->module('Payments')->namespace(self::NS.'\Payments')->imports('Ledger', ...$this->flag($payments))->exports('Api')
-            ->module('Ledger')->namespace(self::NS.'\Ledger')->exports('Api');
-
-        return $architecture;
-    }
-
-    /**
-     * Passes the "transitive" argument only when a test sets it, to keep the default of imports().
-     *
-     * @return array{}|array{transitive: bool}
-     */
-    private function flag(?bool $transitive): array
-    {
-        return null === $transitive ? [] : ['transitive' => $transitive];
-    }
-
     private function mutualArchitecture(): Architecture
     {
-        $architecture = new Architecture();
-
-        return $architecture
-            ->module('Ordering')->namespace(self::NS.'\Ordering')->imports('Billing')->exports('Api')
-            ->module('Billing')->namespace(self::NS.'\Billing')->imports('Ordering')->exports('Api')
+        return (new Architecture())
+            ->layer('Api')->canUse('Internal')
+            ->layer('Internal')->canUse('Api')
             ->preventCircularDependencies(false)
         ;
     }

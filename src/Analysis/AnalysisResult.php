@@ -19,7 +19,7 @@ use OpenSolid\ArchonBundle\Model\Violation;
 final readonly class AnalysisResult
 {
     /**
-     * @param list<Dependency> $dependencies the dependencies between services of different modules
+     * @param list<Dependency> $dependencies cross-layer dependencies and same-layer violations, including ignored ones
      * @param list<Violation>  $violations
      */
     public function __construct(

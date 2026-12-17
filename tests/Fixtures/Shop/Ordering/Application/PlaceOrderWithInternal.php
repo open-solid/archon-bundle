@@ -2,9 +2,9 @@
 
 declare(strict_types=1);
 
-namespace OpenSolid\ArchonBundle\Tests\Fixtures\Module\Ordering\Application;
+namespace OpenSolid\ArchonBundle\Tests\Fixtures\Shop\Ordering\Application;
 
-use OpenSolid\ArchonBundle\Tests\Fixtures\Module\Billing\Internal\PaymentGateway;
+use OpenSolid\ArchonBundle\Tests\Fixtures\Shop\Billing\Internal\PaymentGateway;
 
 final readonly class PlaceOrderWithInternal
 {

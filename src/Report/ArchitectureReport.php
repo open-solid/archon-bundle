@@ -33,7 +33,7 @@ use OpenSolid\ArchonBundle\Model\ViolationType;
  * to dump and to load. The report unpacks the strings when the container
  * makes the service, which occurs only for the "debug:architecture" command.
  *
- * @phpstan-import-type ModuleConfig from ArchitectureDefinition
+ * @phpstan-import-type LayerConfig from ArchitectureDefinition
  * @phpstan-import-type ArchitectureConfig from ArchitectureDefinition
  *
  * @phpstan-type DependencyData array{from: string, to: string, source: string, target: string, status: value-of<DependencyStatus>}
@@ -45,25 +45,25 @@ final readonly class ArchitectureReport
 
     public Mode $mode;
 
-    /** @var list<DependencyData> the dependencies between services of different modules */
+    /** @var list<DependencyData> cross-layer dependencies and same-layer violations, including ignored ones */
     public array $dependencies;
 
     /** @var list<ViolationData> */
     public array $violations;
 
-    /** @var array<string, array<string, true>> module name => the names of the modules that it depends on */
-    private array $moduleGraph;
+    /** @var array<string, array<string, true>> layer name => the names of the layers that it depends on */
+    private array $layerGraph;
 
     /**
-     * @param array<string, ModuleConfig> $modules
+     * @param array<string, LayerConfig>  $layers
      * @param list<DependencyData>|string $dependencies      a list, or the packed string of createArguments()
      * @param list<ViolationData>|string  $violations        a list, or the packed string of createArguments()
-     * @param list<string>                $coveredNamespaces the namespaces in which each service must be in a module
+     * @param list<string>                $coveredNamespaces the namespaces in which each service must be in a layer
      */
     public function __construct(
         string $mode = Mode::Enforce->value,
         public bool $preventCircularDependencies = false,
-        public array $modules = [],
+        public array $layers = [],
         array|string $dependencies = [],
         array|string $violations = [],
         public array $coveredNamespaces = [],
@@ -74,9 +74,11 @@ final readonly class ArchitectureReport
 
         $graph = [];
         foreach ($this->dependencies as $dependency) {
-            $graph[$dependency['from']][$dependency['to']] = true;
+            if ($dependency['from'] !== $dependency['to']) {
+                $graph[$dependency['from']][$dependency['to']] = true;
+            }
         }
-        $this->moduleGraph = $graph;
+        $this->layerGraph = $graph;
     }
 
     /**
@@ -84,14 +86,14 @@ final readonly class ArchitectureReport
      *
      * @param ArchitectureConfig $config
      *
-     * @return array{string, bool, array<string, ModuleConfig>, list<DependencyData>|string, list<ViolationData>|string, list<string>}
+     * @return array{string, bool, array<string, LayerConfig>, list<DependencyData>|string, list<ViolationData>|string, list<string>}
      */
     public static function createArguments(Mode $mode, array $config, AnalysisResult $result): array
     {
         return [
             $mode->value,
             $config['prevent_circular_dependencies'],
-            $config['modules'],
+            $config['layers'],
             self::packDependencies($result->dependencies),
             self::packViolations($result->violations),
             $config['covered_namespaces'],
@@ -99,31 +101,27 @@ final readonly class ArchitectureReport
     }
 
     /**
-     * @return list<string> the names of the modules that the given module depends on
+     * @return list<string> the names of the layers that the given layer depends on
      */
-    public function getModuleDependencies(string $module): array
+    public function getLayerDependencies(string $layer): array
     {
-        return array_map(strval(...), array_keys($this->moduleGraph[$module] ?? []));
+        return array_map(strval(...), array_keys($this->layerGraph[$layer] ?? []));
     }
 
     /**
      * @return list<DependencyData>
      */
-    public function getDependenciesFrom(string $module): array
+    public function getDependenciesFrom(string $layer): array
     {
-        if (!isset($this->moduleGraph[$module])) {
-            return [];
-        }
-
-        return array_values(array_filter($this->dependencies, static fn (array $d): bool => $d['from'] === $module));
+        return array_values(array_filter($this->dependencies, static fn (array $d): bool => $d['from'] === $layer));
     }
 
     /**
      * @return list<DependencyData>
      */
-    public function getDependenciesTo(string $module): array
+    public function getDependenciesTo(string $layer): array
     {
-        return array_values(array_filter($this->dependencies, static fn (array $d): bool => $d['to'] === $module));
+        return array_values(array_filter($this->dependencies, static fn (array $d): bool => $d['to'] === $layer));
     }
 
     /**

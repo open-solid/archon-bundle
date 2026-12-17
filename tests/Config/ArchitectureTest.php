@@ -10,41 +10,56 @@ use PHPUnit\Framework\TestCase;
 
 final class ArchitectureTest extends TestCase
 {
+    public function testEmptyAllowedLayer(): void
+    {
+        $this->expectException(InvalidArchitectureException::class);
+        $architecture = new Architecture();
+        $architecture->layer('Domain')->canUse('\\');
+        $architecture->toArray();
+    }
+
+    public function testIsolatedLayerWithQualifiedNames(): void
+    {
+        $architecture = new Architecture();
+        $architecture->layer('Application')
+            ->canUse(['Domain', '\App\Shared\Core\Domain\\'])
+            ->isolated()
+            ->canUse('App\Shared\Core\Domain', ['App\Shared\Identity\Domain', 'App\Http'])
+            ->layer('Domain')
+            ->layer('Presentation')->namespace('App\Http');
+
+        self::assertSame([
+            'namespace' => null,
+            'can_use' => ['Domain', 'App\Shared\Core\Domain', 'App\Shared\Identity\Domain', 'App\Http'],
+            'isolated' => true,
+        ], $architecture->toArray()['layers']['Application']);
+    }
+
+    public function testUnknownQualifiedLayer(): void
+    {
+        $architecture = new Architecture();
+        $architecture->layer('Domain')->isolated()->canUse(['App\Shared\Core\Domian']);
+
+        $this->expectException(InvalidArchitectureException::class);
+        $architecture->toArray();
+    }
+
     public function testFluentDeclaration(): void
     {
         $architecture = new Architecture();
         $result = $architecture
-            ->module('Ordering')
-                ->namespace('\App\Module\Ordering\\')
-                ->imports('Billing')
-                ->imports(['Shipping'], transitive: true)
-                ->exports('Api', 'Contract\\')
-            ->module('Billing')
-                ->namespace('App\Module\Billing')
-                ->exports('Api')
-            ->module('Shipping')
-                ->namespace('App\Module\Shipping')
+            ->layer('Infrastructure')->canUse('Application', 'Domain')->canUse('Domain')
+            ->layer('Application')->canUse('Domain')
+            ->layer('Domain')->namespace('\App\Model\\')
             ->preventCircularDependencies()
         ;
 
         self::assertSame($architecture, $result);
         self::assertSame([
-            'modules' => [
-                'Ordering' => [
-                    'namespace' => 'App\Module\Ordering',
-                    'imports' => ['Billing' => false, 'Shipping' => true],
-                    'exports' => ['Api', 'Contract'],
-                ],
-                'Billing' => [
-                    'namespace' => 'App\Module\Billing',
-                    'imports' => [],
-                    'exports' => ['Api'],
-                ],
-                'Shipping' => [
-                    'namespace' => 'App\Module\Shipping',
-                    'imports' => [],
-                    'exports' => [],
-                ],
+            'layers' => [
+                'Infrastructure' => ['namespace' => null, 'can_use' => ['Application', 'Domain'], 'isolated' => false],
+                'Application' => ['namespace' => null, 'can_use' => ['Domain'], 'isolated' => false],
+                'Domain' => ['namespace' => 'App\Model', 'can_use' => [], 'isolated' => false],
             ],
             'prevent_circular_dependencies' => true,
             'ignored' => [],
@@ -52,20 +67,11 @@ final class ArchitectureTest extends TestCase
         ], $architecture->toArray());
     }
 
-    public function testModuleIsInternalByDefault(): void
-    {
-        $architecture = new Architecture();
-        $architecture->module('Billing')->namespace('App\Module\Billing');
-
-        self::assertSame([], $architecture->toArray()['modules']['Billing']['exports']);
-        self::assertFalse($architecture->toArray()['prevent_circular_dependencies']);
-    }
-
     public function testIgnoredDependencies(): void
     {
         $architecture = new Architecture();
         $result = $architecture
-            ->module('Billing')->namespace('App\Module\Billing')
+            ->layer('Billing')->namespace('App\Layer\Billing')
             ->ignore('\App\A', 'App\B')
             ->ignore('App\A', 'App\B')
             ->ignore('App\A', 'App\C')
@@ -79,13 +85,13 @@ final class ArchitectureTest extends TestCase
     {
         $architecture = new Architecture();
         $result = $architecture
-            ->module('Billing')->namespace('App\Module\Billing')
-            ->preventUncoveredServices('\App\Module\\', 'Shop')
+            ->layer('Billing')->namespace('App\Layer\Billing')
+            ->preventUncoveredServices('\App\Layer\\', 'Shop')
             ->preventUncoveredServices('Shop')
         ;
 
         self::assertSame($architecture, $result);
-        self::assertSame(['App\Module', 'Shop'], $architecture->toArray()['covered_namespaces']);
+        self::assertSame(['App\Layer', 'Shop'], $architecture->toArray()['covered_namespaces']);
     }
 
     public function testPreventUncoveredServicesWithEmptyNamespace(): void
@@ -98,46 +104,41 @@ final class ArchitectureTest extends TestCase
         $architecture->preventUncoveredServices('\\');
     }
 
-    public function testDuplicateModule(): void
+    public function testDuplicateLayer(): void
     {
         $architecture = new Architecture();
-        $architecture->module('Billing');
+        $architecture->layer('Billing');
 
         $this->expectException(InvalidArchitectureException::class);
-        $this->expectExceptionMessageIsOrContains('Module "Billing" is already defined.');
+        $this->expectExceptionMessageIsOrContains('Layer "Billing" is already defined.');
 
-        $architecture->module('Billing');
+        $architecture->layer('Billing');
     }
 
-    public function testMissingNamespace(): void
+    public function testEmptyLayerName(): void
+    {
+        $this->expectException(InvalidArchitectureException::class);
+        (new Architecture())->layer('');
+    }
+
+    public function testUnknownReference(): void
     {
         $architecture = new Architecture();
-        $architecture->module('Billing');
+        $architecture->layer('Ordering')->namespace('App\Ordering')->canUse('Billing');
 
         $this->expectException(InvalidArchitectureException::class);
-        $this->expectExceptionMessageIsOrContains('Module "Billing" has no namespace.');
+        $this->expectExceptionMessageIsOrContains('Layer "Ordering" references the unknown layer "Billing".');
 
         $architecture->toArray();
     }
 
-    public function testUnknownImport(): void
+    public function testSelfReference(): void
     {
         $architecture = new Architecture();
-        $architecture->module('Ordering')->namespace('App\Ordering')->imports('Billing');
+        $architecture->layer('Ordering')->namespace('App\Ordering')->canUse('Ordering');
 
         $this->expectException(InvalidArchitectureException::class);
-        $this->expectExceptionMessageIsOrContains('Module "Ordering" imports the unknown module "Billing".');
-
-        $architecture->toArray();
-    }
-
-    public function testSelfImport(): void
-    {
-        $architecture = new Architecture();
-        $architecture->module('Ordering')->namespace('App\Ordering')->imports('Ordering');
-
-        $this->expectException(InvalidArchitectureException::class);
-        $this->expectExceptionMessageIsOrContains('Module "Ordering" cannot import itself.');
+        $this->expectExceptionMessageIsOrContains('Layer "Ordering" cannot reference itself.');
 
         $architecture->toArray();
     }
@@ -146,11 +147,11 @@ final class ArchitectureTest extends TestCase
     {
         $architecture = new Architecture();
         $architecture
-            ->module('Ordering')->namespace('App\Shop')
-            ->module('Billing')->namespace('App\Shop');
+            ->layer('Ordering')->namespace('App\Shop')
+            ->layer('Billing')->namespace('App\Shop');
 
         $this->expectException(InvalidArchitectureException::class);
-        $this->expectExceptionMessageIsOrContains('Modules "Ordering" and "Billing" use the same namespace "App\Shop".');
+        $this->expectExceptionMessageIsOrContains('Layers "Ordering" and "Billing" use the same namespace "App\Shop".');
 
         $architecture->toArray();
     }

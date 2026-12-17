@@ -14,54 +14,54 @@ declare(strict_types=1);
 namespace OpenSolid\ArchonBundle\Model;
 
 /**
- * The declared architecture: the modules and the rules between them.
+ * The declared architecture: the layers and the rules between them.
  *
- * @phpstan-type ModuleConfig array{namespace: string, imports: array<string, bool>, exports: list<string>}
- * @phpstan-type ArchitectureConfig array{modules: array<string, ModuleConfig>, prevent_circular_dependencies: bool, ignored: list<array{string, string}>, covered_namespaces: list<string>}
+ * @phpstan-type LayerConfig array{namespace: ?string, can_use: list<string>, isolated: bool}
+ * @phpstan-type ArchitectureConfig array{layers: array<string, LayerConfig>, prevent_circular_dependencies: bool, ignored: list<array{string, string}>, covered_namespaces: list<string>}
  */
 final class ArchitectureDefinition
 {
-    /** @var array<string, ModuleDefinition> */
-    public readonly array $modules;
+    /** @var array<string, LayerDefinition> */
+    public readonly array $layers;
 
-    /** @var array<string, ModuleDefinition> namespace => module */
-    private readonly array $modulesByNamespace;
+    /** @var array<string, LayerDefinition> namespace => layer */
+    private readonly array $layersByNamespace;
 
     /** @var array<string, true> */
     private readonly array $coveredIndex;
 
-    /** @var array<string, ModuleDefinition|false> namespace of a class => the module that owns it */
+    /** @var array<string, LayerDefinition|false> namespace of a class => the layer that owns it */
     private array $owners = [];
 
-    /** @var array<string, bool> namespace of a class => its classes must be in a module */
+    /** @var array<string, bool> namespace of a class => its classes must be in a layer */
     private array $covered = [];
 
-    /** @var array<string, array<string, true>> module name => names of the modules that it can use */
-    private array $usableModules = [];
+    /** @var array<string, LayerDefinition> */
+    private readonly array $layersBySegment;
 
     /**
-     * @param iterable<ModuleDefinition>  $modules
+     * @param iterable<LayerDefinition>   $layers
      * @param list<array{string, string}> $ignored           the accepted violations, each as a source class and a target class
-     * @param list<string>                $coveredNamespaces the namespaces in which each service must be in a module
+     * @param list<string>                $coveredNamespaces the namespaces in which each service must be in a layer
      */
     public function __construct(
-        iterable $modules = [],
+        iterable $layers = [],
         public readonly bool $preventCircularDependencies = false,
         public readonly array $ignored = [],
         public readonly array $coveredNamespaces = [],
     ) {
-        $byName = [];
-        foreach ($modules as $module) {
-            $byName[$module->name] = $module;
+        $byName = $byNamespace = $bySegment = [];
+        foreach ($layers as $layer) {
+            $byName[$layer->name] = $layer;
+            if (null === $layer->namespace) {
+                $bySegment[$layer->name] = $layer;
+            } else {
+                $byNamespace[$layer->namespace] = $layer;
+            }
         }
-        $this->modules = $byName;
-
-        $byNamespace = [];
-        foreach ($byName as $module) {
-            $byNamespace[$module->namespace] ??= $module;
-        }
-        $this->modulesByNamespace = $byNamespace;
-
+        $this->layers = $byName;
+        $this->layersByNamespace = $byNamespace;
+        $this->layersBySegment = $bySegment;
         $this->coveredIndex = array_fill_keys($coveredNamespaces, true);
     }
 
@@ -70,35 +70,43 @@ final class ArchitectureDefinition
      */
     public static function fromArray(array $config): self
     {
-        $modules = [];
-        foreach ($config['modules'] as $name => $module) {
-            $modules[] = new ModuleDefinition((string) $name, $module['namespace'], $module['imports'], $module['exports']);
+        $layers = [];
+        foreach ($config['layers'] as $name => $layer) {
+            $layers[] = new LayerDefinition((string) $name, $layer['namespace'], $layer['can_use'], $layer['isolated']);
         }
 
-        return new self($modules, $config['prevent_circular_dependencies'], $config['ignored'], $config['covered_namespaces']);
+        return new self($layers, $config['prevent_circular_dependencies'], $config['ignored'], $config['covered_namespaces']);
     }
 
-    /**
-     * Finds the module that owns a class. The module with the longest namespace has priority.
-     */
-    public function moduleOf(string $class): ?ModuleDefinition
+    public function layerOf(string $class): ?LayerDefinition
     {
-        if (isset($this->modulesByNamespace[$class])) {
-            return $this->modulesByNamespace[$class];
-        }
-
         if (false === $pos = strrpos($class, '\\')) {
             return null;
         }
 
-        // The classes of one namespace have the same module, thus one search is sufficient for all of them.
         $namespace = substr($class, 0, $pos);
 
-        return ($this->owners[$namespace] ??= self::findByNamespace($namespace, $this->modulesByNamespace) ?? false) ?: null;
+        return ($this->owners[$namespace] ??= $this->resolveLayer($namespace) ?? false) ?: null;
+    }
+
+    private function resolveLayer(string $namespace): ?LayerDefinition
+    {
+        // Explicit namespace roots take precedence over layer names.
+        if ($this->layersByNamespace && null !== $layer = self::findByNamespace($namespace, $this->layersByNamespace)) {
+            return $layer;
+        }
+
+        foreach (array_reverse(explode('\\', $namespace)) as $segment) {
+            if (isset($this->layersBySegment[$segment])) {
+                return $this->layersBySegment[$segment];
+            }
+        }
+
+        return null;
     }
 
     /**
-     * Tells if a class must be in a module.
+     * Tells if a class must be in a layer.
      */
     public function mustCover(string $class): bool
     {
@@ -117,14 +125,6 @@ final class ArchitectureDefinition
         $namespace = substr($class, 0, $pos);
 
         return $this->covered[$namespace] ??= null !== self::findByNamespace($namespace, $this->coveredIndex);
-    }
-
-    /**
-     * Tells if a module can use another module, through a direct or a transitive import.
-     */
-    public function canUse(string $module, string $other): bool
-    {
-        return isset(($this->usableModules[$module] ??= $this->resolveUsableModules($module))[$other]);
     }
 
     /**
@@ -150,35 +150,5 @@ final class ArchitectureDefinition
         }
 
         return $index[$namespace];
-    }
-
-    /**
-     * Finds the modules that a module can use: its imports, and the
-     * modules that each transitive import can use.
-     *
-     * The search visits each module one time only, thus the number of
-     * import paths between two modules has no effect on the search time.
-     *
-     * @return array<string, true>
-     */
-    private function resolveUsableModules(string $name): array
-    {
-        $usable = [];
-        $visited = [$name => true];
-        $queue = [$name];
-
-        while (null !== $current = array_pop($queue)) {
-            foreach ($this->modules[$current]->imports ?? [] as $import => $transitive) {
-                $import = (string) $import;
-                $usable[$import] = true;
-
-                if ($transitive && !isset($visited[$import]) && isset($this->modules[$import])) {
-                    $visited[$import] = true;
-                    $queue[] = $import;
-                }
-            }
-        }
-
-        return $usable;
     }
 }

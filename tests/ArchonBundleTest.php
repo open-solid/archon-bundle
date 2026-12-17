@@ -5,10 +5,10 @@ declare(strict_types=1);
 namespace OpenSolid\ArchonBundle\Tests;
 
 use OpenSolid\ArchonBundle\Exception\ArchitectureViolationException;
-use OpenSolid\ArchonBundle\Tests\Fixtures\Module\Billing\Api\ChargePayment;
-use OpenSolid\ArchonBundle\Tests\Fixtures\Module\Billing\Internal\PaymentGateway;
-use OpenSolid\ArchonBundle\Tests\Fixtures\Module\Ordering\Application\PlaceOrder;
-use OpenSolid\ArchonBundle\Tests\Fixtures\Module\Ordering\Application\PlaceOrderWithInternal;
+use OpenSolid\ArchonBundle\Tests\Fixtures\Shop\Billing\Api\ChargePayment;
+use OpenSolid\ArchonBundle\Tests\Fixtures\Shop\Billing\Internal\PaymentGateway;
+use OpenSolid\ArchonBundle\Tests\Fixtures\Shop\Ordering\Application\PlaceOrder;
+use OpenSolid\ArchonBundle\Tests\Fixtures\Shop\Ordering\Application\PlaceOrderWithInternal;
 use OpenSolid\ArchonBundle\Tests\Fixtures\TestKernel;
 use PHPUnit\Framework\TestCase;
 use Symfony\Bundle\FrameworkBundle\Console\Application;
@@ -42,7 +42,7 @@ final class ArchonBundleTest extends TestCase
         $kernel = new TestKernel($this->varDir, [PaymentGateway::class, PlaceOrderWithInternal::class]);
 
         $this->expectException(ArchitectureViolationException::class);
-        $this->expectExceptionMessageIsOrContains(\sprintf('"%s" cannot depend on "%s": module "Billing" does not export it.', PlaceOrderWithInternal::class, PaymentGateway::class));
+        $this->expectExceptionMessageIsOrContains(\sprintf('"%s" cannot depend on "%s": layer "Application" cannot use layer "Internal".', PlaceOrderWithInternal::class, PaymentGateway::class));
 
         $kernel->boot();
     }

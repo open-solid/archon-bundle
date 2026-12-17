@@ -2,9 +2,9 @@
 
 declare(strict_types=1);
 
-namespace OpenSolid\ArchonBundle\Tests\Fixtures\Module\Billing\Api;
+namespace OpenSolid\ArchonBundle\Tests\Fixtures\Shop\Billing\Api;
 
-use OpenSolid\ArchonBundle\Tests\Fixtures\Module\Billing\Internal\PaymentGateway;
+use OpenSolid\ArchonBundle\Tests\Fixtures\Shop\Billing\Internal\PaymentGateway;
 
 final readonly class ChargePayment
 {
