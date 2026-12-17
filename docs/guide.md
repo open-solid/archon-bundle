@@ -54,13 +54,12 @@ The same rules apply to Shared Core, Store and Billing.
 | `Store\Product\Application\Publish` | `Shared\Core\Infrastructure\Worker\Job` | Violation |
 | `Billing\Presentation\Controller` | `Shared\Core\Domain\Money` | Violation |
 
-### Interfaces and aliases
+### Interfaces
 
-When a service gets another service through a Symfony alias, and the id of the
-alias is a class or an interface in a layer, the dependency is on that type.
-Archon does not use the class of the service behind the alias. Thus the
-Application layer can use a repository interface of the Domain layer, although
-its implementation is in the Infrastructure layer:
+The target of a dependency is the type that the code declares, when that type
+is in a layer. It is not the class of the service that the container injects.
+Thus the Application layer can use a repository interface of the Domain layer,
+although its implementation is in the Infrastructure layer:
 
 ```php
 namespace App\Store\Order\Application\Place;
@@ -69,23 +68,33 @@ use App\Store\Order\Domain\Repository\OrderRepository;
 
 final readonly class PlaceOrderHandler
 {
-    // The container has the alias OrderRepository => DoctrineOrderRepository.
+    // The container injects DoctrineOrderRepository.
     public function __construct(private OrderRepository $orders) {}
 }
 ```
 
-| Parameter type of `PlaceOrderHandler` | Target of the dependency | Result |
+| Declaration in `PlaceOrderHandler` | Target of the dependency | Result |
 | --- | --- | --- |
-| `Domain\Repository\OrderRepository` | The interface, in Domain | Allowed |
-| `Infrastructure\Persistence\DoctrineOrderRepository` | The class, in Infrastructure | Violation |
+| `OrderRepository $orders` | The interface, in Domain | Allowed |
+| `DoctrineOrderRepository $orders` | The class, in Infrastructure | Violation |
+| `#[Autowire(service: DoctrineOrderRepository::class)] OrderRepository $orders` | The class, in Infrastructure | Violation |
+| `#[AutowireServiceClosure(OrderRepository::class)] \Closure $orders` | The interface, in Domain | Allowed |
 
-The same applies to an alias of named autowiring, such as `OrderRepository $orders`.
-The rules of the layer of the interface apply, so an alias does not bypass a rule.
+The rules of the layer of the interface apply, so an interface does not bypass a rule.
 
-Archon uses the class of the service in the other cases: the alias id is not a
-type in a layer (for example `billing.gateway.default`), the parameter has no
-type or a union type, or the service comes through a factory argument, an
-iterator, a locator or an inline service.
+Archon reads the declared type from a constructor parameter, a parameter of a
+method call or of a static factory, and a property. How the container selects
+the implementation has no effect: an alias, an alias of named autowiring, a
+decorator, a lazy argument and an explicit argument give the same result.
+
+Archon uses the class of the injected service in the other cases: the declared
+type is in no layer, the parameter has no type or a union type, or the service
+comes through a factory service, an iterator, a locator, an inline service or
+an expression.
+
+If a baseline has an `ignore()` entry for a handler and the implementation of
+an interface, remove the entry. Archon reports an entry that matches no
+violation.
 
 ### Isolate a layer
 

@@ -18,6 +18,8 @@ use OpenSolid\ArchonBundle\Model\LayerDefinition;
 use OpenSolid\ArchonBundle\Model\ServiceDependency;
 use Symfony\Component\DependencyInjection\Alias;
 use Symfony\Component\DependencyInjection\Argument\ArgumentInterface;
+use Symfony\Component\DependencyInjection\Argument\ServiceClosureArgument;
+use Symfony\Component\DependencyInjection\Attribute\Autowire;
 use Symfony\Component\DependencyInjection\ContainerBuilder;
 use Symfony\Component\DependencyInjection\Definition;
 use Symfony\Component\DependencyInjection\ExpressionLanguage;
@@ -32,13 +34,14 @@ use Symfony\Component\ExpressionLanguage\ExpressionLanguage as BaseExpressionLan
  * the method calls and the configurator of a service. This includes the
  * references in inline services, in lazy arguments and in expressions.
  *
- * When a service gets another service through an alias, and the id of the
- * alias is a class or an interface of a layer, the target of the dependency
- * is that type. It is not the class of the service behind the alias. Symfony
- * replaces a reference to an alias with the id of the service before the
- * architecture pass runs. Thus the collector also reads the declared type of
- * the constructor parameter, the method parameter or the property that
- * receives the service.
+ * The target of a dependency is the type that the code declares, when that
+ * type is in a layer. It is not the class of the service that the container
+ * injects. Thus a service can use an interface of a permitted layer, although
+ * the implementation is in another layer. Symfony replaces a reference to an
+ * alias with the id of the service before the architecture pass runs, so the
+ * collector reads the declared type from the constructor parameter, the
+ * parameter of a method or of a static factory, or the property that receives
+ * the service. A service id in an "Autowire" attribute is a declared type too.
  *
  * It reads only the services of the layers. Thus the services of the
  * vendor packages, which are the larger part of a container, add almost
@@ -59,10 +62,15 @@ final readonly class DefinitionDependencyCollector implements DependencyCollecto
         $aliasIndex = null;
         /** @var array<string, array{string, string, LayerDefinition}|false> $targets referenced id => service id, class and layer */
         $targets = [];
-        /** @var array<string, array<string, LayerDefinition>> $contracts service id => type of an alias => the layer of the type */
-        $contracts = [];
+        /** @var array<string, \ReflectionClass<object>|false> $classes */
+        $classes = [];
 
-        foreach ($definitions as $definition) {
+        foreach ($definitions as $serviceId => $definition) {
+            // The lazy proxy that Symfony makes for a lazy argument is not a service of the application.
+            if ('current' === $definition->getFactory() && str_starts_with((string) $serviceId, '.lazy.')) {
+                continue;
+            }
+
             if ($definition->isAbstract() || $definition->isSynthetic() || $definition->hasTag('container.excluded')) {
                 continue;
             }
@@ -80,21 +88,27 @@ final readonly class DefinitionDependencyCollector implements DependencyCollecto
 
             $aliasIndex ??= self::indexAliases($aliases);
             $declared = [];
-            $class = null;
 
-            foreach (self::typedReferences($definition) as [$method, $key, $id]) {
-                if (!isset($aliasIndex[$id]) || !($contracts[$id] ??= self::findContracts($aliasIndex[$id], $architecture))) {
+            foreach (self::injections($definition, $source) as [$owner, $method, $key, $id, $direct]) {
+                $classes[$owner] ??= self::reflect($container, $owner);
+
+                if (!$classes[$owner] || null === $type = self::declaredType($classes[$owner], $method, $key, $direct, $architecture)) {
                     continue;
                 }
 
-                $class ??= $container->getReflectionClass($source, false) ?? false;
-                $type = $class ? self::declaredType($class, $method, $key) : null;
-
-                if (null === $type || !isset($contracts[$id][$type])) {
+                if (null === $layer = $architecture->layerOf($type)) {
                     continue;
                 }
 
-                $declared[$id."\0".$type] = [$id, $type, $contracts[$id][$type]];
+                $target = $targets[$id] ??= $this->resolveTarget($id, $container, $architecture, $definitions, $aliases);
+
+                // The code declares the class of the service itself.
+                if (false !== $target && $type === $target[1]) {
+                    continue;
+                }
+
+                $targetId = false !== $target ? $target[0] : self::resolveAlias($aliases, $id);
+                $declared[$targetId."\0".$type] = [$targetId, $type, $layer];
 
                 // The class of the service stays a target only when the service has another use.
                 if (0 === --$ids[$id]) {
@@ -121,43 +135,84 @@ final readonly class DefinitionDependencyCollector implements DependencyCollecto
     }
 
     /**
-     * Finds the references that a parameter or a property of the service receives directly.
+     * Finds the services that a parameter or a property receives.
      *
-     * The arguments of a service with a factory are parameters of the factory, thus they are not included.
-     *
-     * @return iterable<array{?string, int|string, string}> the method (null for a property), the parameter or the property, and the referenced id
+     * @return iterable<array{string, ?string, int|string, string, bool}> the class and the method (null for a property) that declare the parameter,
+     *                                                                    the parameter or the property, the referenced id, and false for a service closure
      */
-    private static function typedReferences(Definition $definition): iterable
+    private static function injections(Definition $definition, string $source): iterable
     {
-        if (null === $definition->getFactory()) {
+        $factory = $definition->getFactory();
+        $constructor = match (true) {
+            null === $factory => [$source, '__construct'],
+            // The parameters of a static factory declare the types. A factory service or an expression does not.
+            \is_array($factory) && \is_string($factory[1] ?? null) && (null === $factory[0] || \is_string($factory[0])) => [ltrim($factory[0] ?? $source, '\\'), $factory[1]],
+            default => null,
+        };
+
+        if (null !== $constructor) {
             foreach ($definition->getArguments() as $key => $value) {
-                if ($value instanceof Reference) {
-                    yield ['__construct', $key, (string) $value];
+                if (null !== $id = self::injectedId($value)) {
+                    yield [$constructor[0], $constructor[1], $key, $id, $value instanceof Reference];
                 }
             }
         }
 
         foreach ($definition->getMethodCalls() as $call) {
-            foreach ($call[1] ?? [] as $key => $value) {
-                if ($value instanceof Reference) {
-                    yield [$call[0], $key, (string) $value];
+            if (!\is_array($call) || !\is_string($method = $call[0] ?? null) || !\is_array($arguments = $call[1] ?? null)) {
+                continue;
+            }
+
+            foreach ($arguments as $key => $value) {
+                if (null !== $id = self::injectedId($value)) {
+                    yield [$source, $method, $key, $id, $value instanceof Reference];
                 }
             }
         }
 
         foreach ($definition->getProperties() as $name => $value) {
             if ($value instanceof Reference) {
-                yield [null, $name, (string) $value];
+                yield [$source, null, $name, (string) $value, true];
             }
         }
     }
 
     /**
-     * @param \ReflectionClass<object> $class
-     *
-     * @return ?string the class or the interface that the parameter or the property declares
+     * @return ?string the id of a reference, or of the one reference of a service closure
      */
-    private static function declaredType(\ReflectionClass $class, ?string $method, int|string $key): ?string
+    private static function injectedId(mixed $value): ?string
+    {
+        if ($value instanceof ServiceClosureArgument) {
+            $value = $value->getValues()[0] ?? null;
+        }
+
+        return $value instanceof Reference ? (string) $value : null;
+    }
+
+    /**
+     * A class that PHP cannot load has no declared types.
+     *
+     * @return \ReflectionClass<object>|false
+     */
+    private static function reflect(ContainerBuilder $container, string $class): \ReflectionClass|false
+    {
+        try {
+            return $container->getReflectionClass($class, false) ?? false;
+        } catch (\Throwable) {
+            return false;
+        }
+    }
+
+    /**
+     * Finds the type that the code declares for an injected service.
+     *
+     * A service id in an "Autowire" attribute that is a type of a layer comes first:
+     * the code names it. Then comes the type of the parameter or of the property.
+     * A service closure has only the attribute, because its parameter is a closure.
+     *
+     * @param \ReflectionClass<object> $class
+     */
+    private static function declaredType(\ReflectionClass $class, ?string $method, int|string $key, bool $direct, ArchitectureDefinition $architecture): ?string
     {
         if (null === $method) {
             $type = \is_string($key) && $class->hasProperty($key) ? $class->getProperty($key)->getType() : null;
@@ -179,29 +234,38 @@ final readonly class DefinitionDependencyCollector implements DependencyCollecto
                 }
             }
 
-            $type = $parameter?->getType();
+            if (null === $parameter) {
+                return null;
+            }
+
+            if (null !== ($id = self::autowiredId($parameter)) && null !== $architecture->layerOf($named = self::typeOfAlias($id))) {
+                return $named;
+            }
+
+            $type = $parameter->getType();
         }
 
-        return $type instanceof \ReflectionNamedType && !$type->isBuiltin() ? $type->getName() : null;
+        return $direct && $type instanceof \ReflectionNamedType && !$type->isBuiltin() ? $type->getName() : null;
     }
 
     /**
-     * @param list<string> $aliasIds the ids of the aliases that point to one service
-     *
-     * @return array<string, LayerDefinition> type => layer, for each alias whose id is a type of a layer
+     * @return ?string the service id that an "Autowire" attribute of the parameter names
      */
-    private static function findContracts(array $aliasIds, ArchitectureDefinition $architecture): array
+    private static function autowiredId(\ReflectionParameter $parameter): ?string
     {
-        $contracts = [];
-        foreach ($aliasIds as $aliasId) {
-            $type = self::typeOfAlias($aliasId);
+        foreach ($parameter->getAttributes(Autowire::class, \ReflectionAttribute::IS_INSTANCEOF) as $attribute) {
+            try {
+                $value = $attribute->newInstance()->value;
+            } catch (\Throwable) {
+                continue;
+            }
 
-            if (null !== $layer = $architecture->layerOf($type)) {
-                $contracts[$type] = $layer;
+            if (null !== $id = self::injectedId($value)) {
+                return $id;
             }
         }
 
-        return $contracts;
+        return null;
     }
 
     /**

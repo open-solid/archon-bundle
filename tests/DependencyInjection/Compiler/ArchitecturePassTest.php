@@ -18,10 +18,14 @@ use OpenSolid\ArchonBundle\Tests\Fixtures\Shop\Billing\Internal\RefundOrder;
 use OpenSolid\ArchonBundle\Tests\Fixtures\Shop\Ledger\Api\Journal;
 use OpenSolid\ArchonBundle\Tests\Fixtures\Shop\Ordering\Api\FindOrder;
 use OpenSolid\ArchonBundle\Tests\Fixtures\Shop\Ordering\Application\PlaceOrder;
+use OpenSolid\ArchonBundle\Tests\Fixtures\Shop\Ordering\Application\PlaceOrderWithClosure;
 use OpenSolid\ArchonBundle\Tests\Fixtures\Shop\Ordering\Application\PlaceOrderWithContract;
 use OpenSolid\ArchonBundle\Tests\Fixtures\Shop\Ordering\Application\PlaceOrderWithInternal;
+use OpenSolid\ArchonBundle\Tests\Fixtures\Shop\Ordering\Application\PlaceOrderWithLazyContract;
 use OpenSolid\ArchonBundle\Tests\Fixtures\Shop\Ordering\Application\PlaceOrderWithLedger;
+use OpenSolid\ArchonBundle\Tests\Fixtures\Shop\Ordering\Application\PlaceOrderWithNamedService;
 use OpenSolid\ArchonBundle\Tests\Fixtures\Shop\Ordering\Application\PlaceOrderWithPayments;
+use OpenSolid\ArchonBundle\Tests\Fixtures\Shop\Ordering\Application\PlaceOrderWithSetters;
 use OpenSolid\ArchonBundle\Tests\Fixtures\Shop\Payments\Api\CardCharger;
 use OpenSolid\ArchonBundle\Tests\Fixtures\Shop\Shared\Clock;
 use PHPUnit\Framework\TestCase;
@@ -155,17 +159,95 @@ final class ArchitecturePassTest extends TestCase
     {
         $container = new ContainerBuilder();
         $container->setAlias('billing.gateway.default', PaymentGateway::class);
-        $container->register(PlaceOrderWithContract::class)->setPublic(true)
-            ->addArgument(new Reference('billing.gateway.default'));
+        $container->register(PlaceOrderWithSetters::class)->setPublic(true)
+            ->addMethodCall('setAny', [new Reference('billing.gateway.default')]);
 
-        try {
-            $this->doCompile($container, $this->architecture(), [PaymentGateway::class]);
-            self::fail('The container compiled, but an architecture violation was expected.');
-        } catch (ArchitectureViolationException $e) {
-            self::assertSame([
-                \sprintf('"%s" cannot depend on "%s": layer "Application" cannot use layer "Internal".', PlaceOrderWithContract::class, PaymentGateway::class),
-            ], $e->getViolations());
-        }
+        self::assertSame([
+            \sprintf('"%s" cannot depend on "%s": layer "Application" cannot use layer "Internal".', PlaceOrderWithSetters::class, PaymentGateway::class),
+        ], $this->violationsOf($container, PaymentGateway::class));
+    }
+
+    public function testInterfaceThatIsAServiceIdIsADependencyOnTheInterface(): void
+    {
+        $container = new ContainerBuilder();
+        $container->register(PaymentGatewayInterface::class, PaymentGateway::class);
+
+        $this->doCompile($container, $this->architecture(), [PlaceOrderWithContract::class]);
+
+        self::assertInstanceOf(PlaceOrderWithContract::class, $container->get(PlaceOrderWithContract::class));
+    }
+
+    public function testDecoratorOfAnInterfaceAliasIsADependencyOnTheInterface(): void
+    {
+        $container = new ContainerBuilder();
+        $container->setAlias(PaymentGatewayInterface::class, PaymentGateway::class);
+        $container->register('billing.gateway.decorator', PaymentGateway::class)
+            ->setDecoratedService(PaymentGatewayInterface::class);
+
+        $this->doCompile($container, $this->architecture(), [PaymentGateway::class, PlaceOrderWithContract::class]);
+
+        self::assertInstanceOf(PlaceOrderWithContract::class, $container->get(PlaceOrderWithContract::class));
+    }
+
+    public function testImplementationWithoutAliasIsADependencyOnTheDeclaredInterface(): void
+    {
+        $container = new ContainerBuilder();
+        $container->register('billing.gateway.memory', PaymentGateway::class);
+        $container->register(PlaceOrderWithContract::class)->setPublic(true)
+            ->addArgument(new Reference('billing.gateway.memory'));
+
+        $this->doCompile($container, $this->architecture(), []);
+
+        self::assertInstanceOf(PlaceOrderWithContract::class, $container->get(PlaceOrderWithContract::class));
+    }
+
+    public function testLazyArgumentIsADependencyOnTheInterface(): void
+    {
+        $container = new ContainerBuilder();
+        $container->register(ArchitecturePass::REPORT_SERVICE, ArchitectureReport::class)->setPublic(true);
+        $container->setAlias(PaymentGatewayInterface::class, PaymentGateway::class);
+
+        $this->doCompile($container, $this->architecture(), [PaymentGateway::class, PlaceOrderWithLazyContract::class]);
+        $report = $container->get(ArchitecturePass::REPORT_SERVICE);
+
+        self::assertInstanceOf(ArchitectureReport::class, $report);
+        self::assertSame([], $report->violations);
+        self::assertSame([PaymentGatewayInterface::class], array_column($report->getDependenciesFrom('Application'), 'target'));
+        // The lazy proxy of Symfony is not a service of the Api layer.
+        self::assertSame([], $report->getDependenciesFrom('Api'));
+    }
+
+    public function testServiceClosureIsADependencyOnTheInterfaceOfTheAttribute(): void
+    {
+        $container = new ContainerBuilder();
+        $container->setAlias(PaymentGatewayInterface::class, PaymentGateway::class);
+
+        $this->doCompile($container, $this->architecture(), [PaymentGateway::class, PlaceOrderWithClosure::class]);
+
+        self::assertInstanceOf(PlaceOrderWithClosure::class, $container->get(PlaceOrderWithClosure::class));
+    }
+
+    public function testStaticFactoryParameterIsADependencyOnTheInterface(): void
+    {
+        $container = new ContainerBuilder();
+        $container->setAlias(PaymentGatewayInterface::class, PaymentGateway::class);
+        $container->register(PlaceOrderWithSetters::class)->setPublic(true)
+            ->setFactory([null, 'create'])
+            ->addArgument(new Reference(PaymentGatewayInterface::class));
+
+        $this->doCompile($container, $this->architecture(), [PaymentGateway::class]);
+
+        self::assertInstanceOf(PlaceOrderWithSetters::class, $container->get(PlaceOrderWithSetters::class));
+    }
+
+    public function testAttributeThatNamesTheClassIsADependencyOnTheClass(): void
+    {
+        $container = new ContainerBuilder();
+        $container->setAlias(PaymentGatewayInterface::class, PaymentGateway::class);
+
+        self::assertSame([
+            \sprintf('"%s" cannot depend on "%s": layer "Application" cannot use layer "Internal".', PlaceOrderWithNamedService::class, PaymentGateway::class),
+        ], $this->violationsOf($container, PaymentGateway::class, PlaceOrderWithNamedService::class));
     }
 
     public function testAllViolationsAreReported(): void
@@ -409,6 +491,22 @@ final class ArchitecturePassTest extends TestCase
         } catch (ArchitectureViolationException $e) {
             self::assertStringContainsString(\sprintf('Architecture violations found (%d):', \count($e->getViolations())), $e->getMessage());
 
+            return $e->getViolations();
+        }
+
+        self::fail('The container compiled, but an architecture violation was expected.');
+    }
+
+    /**
+     * @param class-string ...$services
+     *
+     * @return list<string>
+     */
+    private function violationsOf(ContainerBuilder $container, string ...$services): array
+    {
+        try {
+            $this->doCompile($container, $this->architecture(), array_values($services));
+        } catch (ArchitectureViolationException $e) {
             return $e->getViolations();
         }
 

@@ -151,8 +151,11 @@ final class DefinitionDependencyCollectorTest extends TestCase
             ->addMethodCall('setAny', [new Reference('gateway')])
             ->addMethodCall('missing', [new Reference('gateway')])
             ->setProperty('missing', new Reference('gateway'));
-        $container->register('factory', PlaceOrderWithContract::class)
-            ->setFactory([PlaceOrderWithContract::class, 'create'])
+        $container->register('static_factory', PlaceOrderWithSetters::class)
+            ->setFactory([PlaceOrderWithSetters::class, 'create'])
+            ->addArgument(new Reference('gateway'));
+        $container->register('service_factory', PlaceOrderWithContract::class)
+            ->setFactory([new Reference('factory'), 'create'])
             ->addArgument(new Reference('gateway'));
         $container->register('both', PlaceOrderWithContract::class)
             ->addArgument(new Reference('gateway'))
@@ -174,10 +177,32 @@ final class DefinitionDependencyCollectorTest extends TestCase
             [PlaceOrderWithSetters::class, PaymentGatewayInterface::class],
             [PlaceOrderWithInternal::class, PaymentGateway::class],
             [PlaceOrderWithSetters::class, PaymentGateway::class],
+            [PlaceOrderWithSetters::class, PaymentGatewayInterface::class],
             [PlaceOrderWithContract::class, PaymentGateway::class],
             [PlaceOrderWithContract::class, PaymentGateway::class],
             [PlaceOrderWithContract::class, PaymentGatewayInterface::class],
         ], $pairs);
+    }
+
+    public function testClassThatPhpCannotLoadHasNoDeclaredTypes(): void
+    {
+        $autoloader = static function (string $class): void {
+            if ('App\Ordering\Broken' === $class) {
+                throw new \Error('Class "App\Missing\Base" not found');
+            }
+        };
+        spl_autoload_register($autoloader);
+
+        try {
+            $container = $this->container('gateway');
+            $container->setResourceTracking(false);
+            $container->register('ordering.broken', 'App\Ordering\Broken')
+                ->addArgument(new Reference('billing.gateway'));
+
+            self::assertSame([['App\Ordering\Broken', 'App\Billing\Gateway']], $this->collect($container));
+        } finally {
+            spl_autoload_unregister($autoloader);
+        }
     }
 
     public function testAliasCycleDoesNotCauseAnEndlessSearch(): void

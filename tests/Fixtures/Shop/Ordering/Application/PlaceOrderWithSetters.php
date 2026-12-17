@@ -10,6 +10,14 @@ final class PlaceOrderWithSetters
 {
     public ?PaymentGatewayInterface $gateway = null;
 
+    public static function create(PaymentGatewayInterface $gateway): self
+    {
+        $order = new self();
+        $order->gateway = $gateway;
+
+        return $order;
+    }
+
     public function setGateway(PaymentGatewayInterface $gateway): void
     {
         $this->gateway = $gateway;
